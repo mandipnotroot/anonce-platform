@@ -197,6 +197,7 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
   const nodes = new Map();
   const timers = new Map();
   let timerID = 0;
+  let now = 0;
   class Element {
     constructor(tag) {
       this.tag = tag;
@@ -263,7 +264,7 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
   };
   const context = {
     document,
-    Date,
+    Date: { now: () => now },
     queueMicrotask: (callback) => callback(),
     setTimeout(callback, delay) {
       timers.set(++timerID, { callback, delay });
@@ -287,14 +288,21 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
   const focusedToast = region.children[0];
   const latestToast = region.children[2];
   const timerCount = timers.size;
+  assert.equal(timerCount, 3, "eviction clears the oldest unfocused timeout");
+  assert.ok([...timers.values()].every(({ delay }) => delay === 8000));
+  now += 1000;
   focusedToast.listeners.pointerenter();
   assert.equal(timers.size, timerCount - 1, "hover pauses timeout");
+  now += 5000;
   document.activeElement = null;
   focusedToast.listeners.pointerleave();
   assert.equal(timers.size, timerCount, "leaving resumes timeout");
+  assert.equal(timers.get(focusedToast.dismissTimer).delay, 7000);
+  now += 500;
   document.activeElement = focusedToast.children.at(-1);
   focusedToast.listeners.focusin();
   assert.equal(timers.size, timerCount - 1, "keyboard focus pauses timeout");
+  now += 5000;
   document.activeElement = null;
   focusedToast.listeners.focusout();
   assert.equal(
@@ -306,7 +314,17 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
   assert.equal(latestToast.removed, true);
   assert.equal(focusedToast.removed, false);
   assert.equal(region.children.length, 2);
-  assert.ok([...timers.values()].every(({ delay }) => delay === 8000));
+  assert.equal(timers.size, 2, "manual dismissal clears its timeout");
+  assert.equal(timers.get(focusedToast.dismissTimer).delay, 6500);
+  assert.equal(timers.get(region.children[1].dismissTimer).delay, 8000);
+  timers.get(focusedToast.dismissTimer).callback();
+  assert.equal(
+    focusedToast.removed,
+    true,
+    "timeout dismisses its notification",
+  );
+  assert.equal(region.children.length, 1);
+  assert.equal(timers.size, 1);
 });
 
 test("recovery download cleans its anchor and delays URL revocation", () => {
