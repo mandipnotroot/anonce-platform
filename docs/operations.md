@@ -6,7 +6,7 @@
 
 | Prerequisite    | Contract                                                                                              |
 | --------------- | ----------------------------------------------------------------------------------------------------- |
-| Runtime         | Docker Compose v2; PostgreSQL `18.7-alpine3.24`; Go 1.27.4 and Node.js 26.13.1 image build toolchains |
+| Runtime         | Docker Compose v2; PostgreSQL `19.0-alpine3.24`; Go 1.27.4 and Node.js 26.13.1 image build toolchains |
 | Public ingress  | DNS for one domain; inbound TCP 80/443; optionally allow UDP 443 for HTTP/3                           |
 | Published ports | Compose publishes TCP 80/443 and UDP 443 through Caddy only                                           |
 | User flows      | Browser-only, same-origin HTTPS                                                                       |
@@ -30,7 +30,7 @@
 
 ## Deployment contracts
 
-- PostgreSQL 18 uses backend-owned initialization scripts in `db/init` by default; `ANONCE_DB_INIT_DIR` can override that directory.
+- PostgreSQL 19 uses backend-owned initialization scripts in `db/init` by default; `ANONCE_DB_INIT_DIR` can override that directory.
 - Before startup, confirm it contains nonempty reviewed scripts, not an empty placeholder.
 - They must create distinct member and anonymous login roles using the supplied role passwords, with no superuser, database creation, or role creation permissions.
 - Restrict anonymous grants to its contract; no membership tables. `DATABASE_URL` uses the member role, never `anonce_admin`; `ANON_DATABASE_URL` uses the restricted anonymous role.
@@ -200,7 +200,11 @@ docker compose up -d --build
 
 ## Backup and restore
 
-PostgreSQL 18 mounts `pgdata` at `/var/lib/postgresql`.
+PostgreSQL 19 mounts `pgdata` at `/var/lib/postgresql`.
+
+- Existing PostgreSQL 18 data volumes are not compatible with PostgreSQL 19.
+  Database upgrades are unsupported; use a fresh volume for a disposable deployment.
+  Never delete an existing volume containing data you need.
 
 Use the same Compose project selection as startup in every command below.
 `anonce_admin` is the operator dump/restore role, not either runtime connection.

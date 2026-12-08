@@ -30,6 +30,9 @@
 
 ### Changed
 
+- Use PostgreSQL 19.0 Alpine for deployment, database CI, and publication benchmarks.
+  Existing PostgreSQL 18 data volumes require an unsupported database upgrade;
+  disposable deployments must use a fresh volume.
 - Require canonical certificate membership IDs before preparing publication.
 - Align browser notifications with shared component styles, stack up to three
   messages, and pause dismissal while hovered or keyboard-focused.
@@ -82,7 +85,7 @@
 
 - Build and test with Go 1.27.4, including the standard-library fix for
   CVE-2026-97054.
-- Use the upstream PostgreSQL 18.7 Alpine image with refreshed bundled libraries;
+- Use the upstream PostgreSQL 19.0 Alpine image;
   unresolved upstream component advisories remain.
 - Refresh the application image's OpenSSL libraries to Alpine's fixed
   `3.5.10-r0` packages without modifying third-party service images.

@@ -50,7 +50,7 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/db/init,target=/docker-entrypoint-initdb.d,readonly" \
             --health-cmd 'pg_isready -h 127.0.0.1 -U anonce_admin -d anonce' \
             --health-interval 2s --health-timeout 5s --health-retries 30 \
-            postgres:18.7-alpine3.24
+            postgres:19.0-alpine3.24
           for attempt in $(seq 1 60); do
             status=$(docker inspect --format '{{.State.Health.Status}}' anonce-test-db)
             if [ "$status" = healthy ]; then
