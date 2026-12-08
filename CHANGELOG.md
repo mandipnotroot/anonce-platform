@@ -85,7 +85,7 @@
 - Use the upstream PostgreSQL 18.7 Alpine image with refreshed bundled libraries;
   unresolved upstream component advisories remain.
 - Refresh the application image's OpenSSL libraries to Alpine's fixed
-  `3.5.9-r1` packages without modifying third-party service images.
+  `3.5.10-r0` packages without modifying third-party service images.
 - Bind in-flight registration, review mutations, encrypted response persistence,
   and decrypted review/result operations to their originating browser session;
   discard stale renders, exports, and submission feedback after logout or navigation.

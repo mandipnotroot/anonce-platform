@@ -18,7 +18,7 @@ USER 1000:1000
 
 FROM alpine:3.24
 # Refresh only the app image's affected OpenSSL libraries from stable Alpine.
-RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3=3.5.9-r1 libssl3=3.5.9-r1
+RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
 WORKDIR /app
 COPY --from=server /out/anonce /app/anonce
 COPY --from=browser /src/web /app/web
