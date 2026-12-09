@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-FROM node:26.13.1-alpine3.24 AS browser
+FROM node:26.14.0-alpine3.24 AS browser
 WORKDIR /src
 COPY package*.json ./
 RUN npm ci
@@ -16,7 +16,7 @@ FROM caddy:2.11.9-alpine AS proxy
 RUN chown -R 1000:1000 /data /config && setcap -r /usr/bin/caddy
 USER 1000:1000
 
-FROM alpine:3.24
+FROM alpine:3.25
 # Refresh only the app image's affected OpenSSL libraries from stable Alpine.
 RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
 WORKDIR /app

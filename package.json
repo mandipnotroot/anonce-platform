@@ -34,8 +34,8 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "geist": "1.9.2",
-    "lucide-static": "1.83.0",
+    "lucide-static": "1.88.0",
     "playwright": "1.65.2",
-    "prettier": "3.10.1"
+    "prettier": "3.10.2"
   }
 }
