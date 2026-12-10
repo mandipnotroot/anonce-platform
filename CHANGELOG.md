@@ -30,6 +30,9 @@
 
 ### Changed
 
+- Extract browser publication orchestration and strict JSON parsing into focused
+  modules; document session-concurrency and retry invariants without changing
+  existing browser API contracts.
 - Use PostgreSQL 19.0 Alpine for deployment, database CI, and publication benchmarks.
   Existing PostgreSQL 18 data volumes require an unsupported database upgrade;
   disposable deployments must use a fresh volume.

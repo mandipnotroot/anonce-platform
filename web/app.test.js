@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { saveSealed as persistSealed } from "./storage.js";
+import { strictJSON } from "./strict-json.js";
 const b64 = (n) => Buffer.alloc(n).toString("base64url");
 const pendingFixture = () => ({
   pendingId: b64(16),
@@ -26,9 +27,21 @@ const pendingFixture = () => ({
 
 // Run the service with inert providers, without loading cryptographic dependencies.
 async function service(overrides = {}) {
-  const source = (await readFile(new URL("./app.js", import.meta.url), "utf8"))
-    .replace(/^import[ \t]+(?![.(])[^;]*;[ \t]*$/gm, "")
-    .replace(/\bexport /g, "");
+  // Evaluate the actual extracted modules in the same mocked-provider realm.
+  const source = (
+    await Promise.all(
+      ["publication.js", "strict-json.js", "app.js"].map((file) =>
+        readFile(new URL(file, import.meta.url), "utf8"),
+      ),
+    )
+  )
+    .map((text) =>
+      text
+        .replace(/^import[ \t]+(?![.(])[^;]*;[ \t]*$/gm, "")
+        .replace(/^export \{[^}]*\};[ \t]*$/gm, "")
+        .replace(/\bexport /g, ""),
+    )
+    .join("\n");
   const wire = (value) =>
     JSON.parse(
       JSON.stringify(value, (_, v) =>
@@ -102,6 +115,29 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+test("strict vault JSON preserves values and rejects duplicate decoded keys", () => {
+  assert.deepEqual(strictJSON('{"a":[1,true,null,{"b":"value"}]}'), {
+    a: [1, true, null, { b: "value" }],
+  });
+  assert.deepEqual(strictJSON('[{"a":1},{"a":2}]'), [{ a: 1 }, { a: 2 }]);
+  for (const text of [
+    '{"a":1,"a":2}',
+    '{"a":1,"\\u0061":2}',
+    '{"nested":{"a":1,"a":2}}',
+    '{"a":1,}',
+    "[1,]",
+    "true false",
+    '"unterminated',
+    undefined,
+    " ".repeat(65537),
+    JSON.stringify("é".repeat(32768)),
+    "[".repeat(34) + "0" + "]".repeat(34),
+  ]) {
+    assert.throws(() => strictJSON(text), { code: "INVALID_JSON" });
+  }
+  assert.equal(strictJSON(" ".repeat(65532) + "null"), null);
+});
 
 test("session start and invite use canonical bare response fields", async () => {
   const context = await service();
@@ -666,6 +702,29 @@ test("frozen publication bounds pages and crypto concurrency and retries exact u
   assert.ok(peak <= 8);
   assert.equal(state.pendingReviewPublishes.review, undefined);
 });
+
+for (const change of ["generation", "owner"]) {
+  test(`publication ignores a delayed start after session ${change} changes`, async () => {
+    const context = await service();
+    context.configureLifecycle();
+    const pending = { start: { request_id: b64(16) }, uploaded: 0 };
+    const owner = { pendingReviewPublishes: { review: pending } };
+    context.setState(owner);
+    const start = deferred();
+    context.setSigned(() => start.promise);
+    const sending = context.service.sendPublication("review", pending);
+    if (change === "generation") vm.runInContext("generation++;", context);
+    else context.setState({ pendingReviewPublishes: {} });
+    start.resolve({
+      publication_id: b64(16),
+      recipient_count: 1,
+      expires_at: "9999999999",
+    });
+    await assert.rejects(sending, { code: "SESSION_CHANGED" });
+    assert.equal(pending.publicationId, undefined);
+    assert.equal(owner.pendingReviewPublishes.review, pending);
+  });
+}
 
 async function authService(overrides = {}) {
   const context = await service(overrides);

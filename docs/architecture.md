@@ -68,6 +68,28 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - The separate X25519 answer recipient private key stays in the creator's encrypted vault; content keys cannot decrypt answers.
 - Anonymous transport remains separate from authenticated issuance.
 
+## Browser code organization
+
+| Module               | Responsibility                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `web/ui.js`          | Rendering, navigation, and user interaction; calls the application facade.                              |
+| `web/app.js`         | Public application facade, unlocked session ownership, and coordination of vault and domain operations. |
+| `web/publication.js` | Publication preparation, verified recipient paging, and resumable envelope upload/finalization.         |
+| `web/strict-json.js` | Bounded vault JSON parsing with duplicate-key rejection.                                                |
+| `web/api.js`         | HTTP transport, wire encoding, CSRF handling, and safe user-facing errors.                              |
+| `web/storage.js`     | IndexedDB transactions and encrypted record/device-cache persistence.                                   |
+| `web/crypto.js`      | Versioned cryptographic operations and validation using locally bundled libraries.                      |
+
+- Application and UI modules are served as native ES modules. Crypto and storage
+  dependencies are bundled by `scripts/build.mjs`; edit their source, not bundles.
+- Keep session ownership out of domain helpers. Pass explicit operations to
+  extracted orchestration rather than importing mutable state from the facade.
+- The publication lifecycle receives session accessors and signing, key lookup,
+  and persistence operations from the facade. It captures ownership per operation,
+  not when the module is initialized.
+- Public function exports in `web/app.js` are the UI-facing contract; internal
+  module extraction must preserve their arguments, results, and error behavior.
+
 ## State and transactions
 
 ### Accounts and membership
@@ -101,6 +123,20 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - Logout cannot revoke copied capabilities or state.
 - See [vault mechanics](protocol.md#vault) for cache behavior and snapshot limits.
 
+### Browser session concurrency
+
+- Browser operations capture a session generation before asynchronous work.
+  Session changes invalidate that generation; stale operations must not install
+  unlocked state or persist it after logout or account switching.
+- Operations tied to unlocked state also check the captured state object's
+  identity. Preserve these checks around network, cryptographic, and storage
+  awaits when refactoring browser flows.
+- Cookie-mutating authentication requests are serialized because responses can
+  change the browser's session cookie even when their returned data is stale.
+- Storage guards run before persistence. Logout wipes the in-memory key buffers
+  it owns and attempts to delete device-cache state, reporting cleanup failures;
+  this does not erase copied secrets.
+
 ### Reviews, issuance, and acceptance
 
 | Operation            | State and security behavior                                                                                                                                                                                                                                |
@@ -121,6 +157,20 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - The server cannot validate encrypted question or answer semantics.
 - Browser validation enforces content and answer rules.
 - One unreadable response must not block other reviewer results or exports.
+
+### Browser publication retries
+
+- Publication persists its start request, current envelope batch, and finalize
+  request in the encrypted device cache before sending them. A retry reuses the
+  saved request rather than generating another request ID or envelope batch.
+- Acknowledged batches advance the saved recipient cursor. Finalization starts
+  only after all recipient envelopes have been acknowledged.
+- Network errors, server errors, rate limits, and malformed success replies keep
+  pending publication state because the outcome may be unknown. Other HTTP 4xx
+  responses discard that pending publication attempt.
+- A successful finalization response removes the pending attempt. Session-generation
+  checks still apply throughout retries; publication cannot continue writing
+  unlocked state after its owning session changes.
 
 ## Privacy boundary
 
