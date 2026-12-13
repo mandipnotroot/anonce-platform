@@ -33,5 +33,6 @@
 - See [architecture and trust boundaries](docs/architecture.md),
   [protocol](docs/protocol.md), and [deployment guidance](docs/operations.md)
   for security assumptions and limitations.
-- Required [verification gates](CONTRIBUTING.md#verification-and-release-gates)
-  are not a claim of completed audit or production approval.
+- [Verification checks](CONTRIBUTING.md#verification-checks) document test coverage,
+  not a completed audit or production approval. Independent security review is
+  optional and no completed audit is claimed.

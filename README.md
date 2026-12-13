@@ -26,9 +26,8 @@
 A Go/PostgreSQL modular monolith serves HTML, CSS, and vanilla browser ES modules
 with locally bundled cryptography and same-origin HTTPS.
 
-Not approved for sensitive production data. No independent security audit or
-production-readiness claim is made; see the
-[verification and release gates](CONTRIBUTING.md#verification-and-release-gates).
+Anonce is pre-release; use synthetic data. See the
+[security limitations](SECURITY.md#security-limitations).
 
 ## Features and browser usage
 
@@ -92,33 +91,137 @@ See [architecture and trust boundaries](docs/architecture.md) for details.
 
 ## Quickstart: disposable local HTTPS
 
-Install Docker Compose v2 and use synthetic data only. The stack uses PostgreSQL
-18; host-side checks require Go 1.27.4 and Node.js 26 (CI pins 26.13.1).
+This walkthrough uses Debian/Ubuntu Linux with rootful Docker. Install Docker
+Engine with Compose v2 or later, Git, Python 3, curl, and `ca-certificates`; you
+also need `sudo`. Go and Node.js are built inside the images, and the database
+uses PostgreSQL 19. For rootless Docker or other hosts, see
+[key permissions](docs/operations.md#server-key) and
+[certificate trust](docs/operations.md#trust-local-https).
 
-1. Copy `.env.example` to `.env`. Follow the
-   [operations setup](docs/operations.md#first-setup-review-deployment-prerequisites-first)
-   to configure `ANONCE_DOMAIN=anonce.local`, three distinct database passwords,
-   member/anonymous role URLs, the server-key path, and the corresponding-source URL.
-2. Generate and provision the server key using the operations instructions.
-   Verify runtime UID 65532 can read it; preserve existing keys.
-3. Validate and start the local stack:
+Run the following from a fresh checkout. Keep existing `.env` files, keys, and
+volumes when restarting an existing deployment.
+
+```sh
+git clone https://github.com/mandipnotroot/anonce-platform.git
+cd anonce-platform
+```
+
+1. Create a private `.env` with three separately generated database passwords
+   and matching role URLs. This script refuses to overwrite an existing `.env`
+   and does not print credentials. Hex passwords need no URL escaping.
+
+   ```sh
+   umask 077
+   python3 - <<'PYCONFIG'
+   from pathlib import Path
+   import secrets
+   import subprocess
+
+   admin, member, anon = (secrets.token_hex(32) for _ in range(3))
+   revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+   values = {
+       "ANONCE_DOMAIN": "anonce.local",
+       "ANONCE_SOURCE_URL": f"https://github.com/mandipnotroot/anonce-platform/tree/{revision}",
+       "POSTGRES_PASSWORD": admin,
+       "ANONCE_MEMBER_DB_PASSWORD": member,
+       "ANONCE_ANON_DB_PASSWORD": anon,
+       "DATABASE_URL": f"postgres://anonce_member:{member}@db:5432/anonce?sslmode=disable",
+       "ANON_DATABASE_URL": f"postgres://anonce_anon:{anon}@db:5432/anonce?sslmode=disable",
+       "ANONCE_SERVER_KEY_FILE": "./secrets/server_key",
+   }
+   lines = []
+   for line in Path(".env.example").read_text().splitlines():
+       name = line.partition("=")[0]
+       lines.append(f"{name}={values[name]}" if name in values else line)
+   with Path(".env").open("x") as config:
+       config.write("\n".join(lines) + "\n")
+   PYCONFIG
+   ```
+
+   If you modify the checkout, update `ANONCE_SOURCE_URL` in `.env` to publicly
+   accessible complete corresponding source for your deployed code, including
+   modifications and build instructions. Do not commit `.env` or keys.
+
+2. Create the server master key: exactly 32 random bytes, encoded as unpadded
+   base64url. The command refuses to overwrite an existing key. Give the
+   application's runtime UID 65532 exclusive read access:
+
+   ```sh
+   mkdir -p secrets
+   chmod 700 secrets
+   umask 077
+   python3 - <<'PYKEY'
+   from pathlib import Path
+   import secrets
+
+   with Path("secrets/server_key").open("x") as key:
+       key.write(secrets.token_urlsafe(32) + "\n")
+   PYKEY
+   sudo chown 65532:65532 secrets/server_key
+   sudo chmod 0400 secrets/server_key
+   ```
+
+   Preserve this key with the database; replacing it makes existing server keys
+   unreadable. Rootless/user-namespace Docker needs different host UID mapping.
+
+3. Map the hostname to this machine. If `/etc/hosts` already contains
+   `anonce.local`, update that entry instead of adding a second one:
+
+   ```sh
+   printf '127.0.0.1 anonce.local\n' | sudo tee -a /etc/hosts >/dev/null
+   ```
+
+4. Make sure ports 80/443 are free, then validate and start the stack.
+   **Compose publishes these ports on all interfaces.** Restrict access with
+   your host firewall if this should only be reachable locally.
 
    ```sh
    docker compose config --quiet
    docker compose up -d --build
+   docker compose ps
    ```
 
-4. Follow operations instructions to map `anonce.local` to the host and trust
-   Caddy's local CA. Open `https://anonce.local` and register in the browser.
+   Wait for the database and app to become healthy and Caddy to start. Caddy
+   automatically issues the local HTTPS certificate; no TLS configuration edit
+   or public domain is needed.
 
-The same Compose file and Caddyfile serve local and public deployments; change
-`ANONCE_DOMAIN`, not configuration files. Caddy manages local-CA certificates for
-`.local` names and public certificates for eligible public domains.
-**Published ports listen on all interfaces by default.** Review network exposure
-before starting.
+5. Export Caddy's public local root certificate and trust it on this host:
 
-Follow [operations guidance](docs/operations.md) for public deployment, backups,
-key continuity, and source availability.
+   ```sh
+   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./secrets/anonce-local-ca.crt
+   sudo install -m 0644 ./secrets/anonce-local-ca.crt /usr/local/share/ca-certificates/anonce-local-ca.crt
+   sudo update-ca-certificates
+   curl --fail --silent --show-error https://anonce.local/readyz
+   ```
+
+   If the root certificate is not present yet, wait for Caddy to finish starting
+   and retry the copy. Export only `root.crt`, never `root.key`. These certificates
+   are issued by Caddy's local CA, not a publicly trusted CA. Restart the browser;
+   if it uses a separate certificate store, import `secrets/anonce-local-ca.crt`
+   there as a trusted certificate authority. Trust this CA only for your own
+   deployment; a browser warning bypass does not establish trusted HTTPS or the
+   secure context needed by browser cryptography.
+
+Open **https://anonce.local** and register. Other devices need a hosts entry
+pointing to the Docker host's LAN address and must trust the same Caddy local root certificate;
+see [local HTTPS trust](docs/operations.md#trust-local-https).
+
+Stop without deleting database or certificate volumes:
+
+```sh
+docker compose down
+```
+
+Restart with `docker compose up -d` from the same directory and Compose project.
+Do not use `down -v`. After you finish using local HTTPS, remove its trust:
+
+```sh
+sudo rm /usr/local/share/ca-certificates/anonce-local-ca.crt
+sudo update-ca-certificates
+```
+
+Also remove any browser-specific CA import. For public-domain HTTPS, optional
+backups, and other settings, see [operations](docs/operations.md).
 
 ## Development checks
 
@@ -131,8 +234,8 @@ make vet
 Database integration tests require both `ANONCE_TEST_DATABASE_URL` and
 `ANONCE_TEST_ANON_DATABASE_URL` for distinct roles in a disposable database;
 they skip without those variables. See
-[verification and release gates](CONTRIBUTING.md#verification-and-release-gates)
-for check details, browser E2E setup, and required coverage.
+[verification checks](CONTRIBUTING.md#verification-checks)
+for check details, browser E2E setup, and coverage guidance.
 
 ## Documentation
 
@@ -140,7 +243,7 @@ for check details, browser E2E setup, and required coverage.
 - [Cryptographic protocol and formats](docs/protocol.md)
 - [OpenAPI contract](docs/openapi.yaml)
 - [Operations and local HTTPS](docs/operations.md)
-- [Testing and release gates](CONTRIBUTING.md#verification-and-release-gates)
+- [Testing and verification](CONTRIBUTING.md#verification-checks)
 
 ## Contributing and license
 

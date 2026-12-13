@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Anonce HTTP API
-  version: unreleased
+  version: 0.1.0
   description: |
     Implemented Go server contract. Binary strings use canonical unpadded base64url;
     IDs decode to 16 bytes, hashes and public keys to 32 bytes unless stated otherwise.

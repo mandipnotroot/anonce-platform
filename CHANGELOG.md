@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - Opt-in live-browser publication benchmarks with isolated HTTPS/PostgreSQL
@@ -108,3 +110,5 @@
 - Pin compact pending recovery records to public descriptor hashes; remote
   recovery requires the immutable descriptor to remain available. Schema version
   3 requires a fresh pre-release database; existing data is not migrated.
+
+[0.1.0]: https://github.com/mandipnotroot/anonce-platform/releases/tag/v0.1.0

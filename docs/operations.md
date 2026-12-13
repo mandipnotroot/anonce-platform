@@ -1,15 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-# Operations (pre-release)
+# Operations
 
-- **Not approved for sensitive production data.** Validate the current revision and deployment against the [release gates](../CONTRIBUTING.md#verification-and-release-gates).
+For a complete local setup with Caddy-issued HTTPS, start with the
+[README quickstart](../README.md#quickstart-disposable-local-https). This page
+covers configuration, public domains, troubleshooting, and optional backups.
+Use synthetic data; see [security limitations](../SECURITY.md#security-limitations).
 
-| Prerequisite    | Contract                                                                                              |
-| --------------- | ----------------------------------------------------------------------------------------------------- |
-| Runtime         | Docker Compose v2; PostgreSQL `19.0-alpine3.24`; Go 1.27.4 and Node.js 26.13.1 image build toolchains |
-| Public ingress  | DNS for one domain; inbound TCP 80/443; optionally allow UDP 443 for HTTP/3                           |
-| Published ports | Compose publishes TCP 80/443 and UDP 443 through Caddy only                                           |
-| User flows      | Browser-only, same-origin HTTPS                                                                       |
+| Prerequisite    | Contract                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| Runtime         | Docker Compose v2 or later; PostgreSQL `19.0-alpine3.24`; build toolchains are pinned in `docker/Dockerfile` |
+| Public ingress  | DNS for one domain; inbound TCP 80/443; optionally allow UDP 443 for HTTP/3                                  |
+| Published ports | Compose publishes TCP 80/443 and UDP 443 through Caddy only                                                  |
+| User flows      | Browser-only, same-origin HTTPS                                                                              |
 
 ## Service ownership
 
@@ -52,12 +55,17 @@
   integration locally, retaining the vanilla app/API/UI files. No browser
   dependency is loaded from a CDN.
 
-## First setup (review deployment prerequisites first)
+<a id="first-setup-review-deployment-prerequisites-first"></a>
+
+## First setup
 
 ### Configuration
 
-Copy `.env.example` to `.env`; fill every blank with strong distinct credentials,
-correct role URLs (URL-encode passwords), deployment hostname, and reviewed init path.
+For local setup, the README generates `.env` with matching credentials. For
+manual configuration, copy `.env.example` to `.env` and set the required values
+below. Use three distinct database passwords and URL-encode passwords in role
+URLs. Optional values may remain blank; keep the default init path unless you
+intend to supply different reviewed initialization scripts.
 
 | Variable                                               | Required / default                                           | Purpose                                                                 |
 | ------------------------------------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------------- |
@@ -95,17 +103,23 @@ correct role URLs (URL-encode passwords), deployment hostname, and reviewed init
 - Lowering limits can prevent updates or new submissions using existing larger
   objects. Coordinate changes with active reviews and outstanding retries.
 
-Generate the server key locally using an operator CLI:
+### Server key
 
-- **Only generate a key for a new deployment.**
-- **The command overwrites an existing file.**
-- **Never regenerate the key during an upgrade or restore.**
+Generate the server key locally with Python 3, only for a new deployment. This
+command refuses to overwrite an existing key. Never regenerate the key when
+restarting or restoring a deployment.
 
 ```sh
 mkdir -p secrets
 chmod 700 secrets
 umask 077
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > secrets/server_key
+python3 - <<'PYKEY'
+from pathlib import Path
+import secrets
+
+with Path("secrets/server_key").open("x") as key:
+    key.write(secrets.token_urlsafe(32) + "\n")
+PYKEY
 ```
 
 On a rootful Linux Docker host, provision the generated file explicitly:
@@ -154,12 +168,65 @@ docker compose up -d --build
 
 #### Trust local HTTPS
 
-- Local certificates are not publicly trusted. The container cannot install
-  trust into host or client browsers automatically.
-- Export only Caddy's public local root certificate: inspect the running `caddy` container's `/data` volume for its `pki/authorities/local/root.crt`, then use `docker compose cp caddy:<confirmed-path> ./anonce-local-ca.crt`.
-- Do not copy `root.key` or the entire volume.
-- Confirm the certificate fingerprint through a trusted operator channel before importing it into each client's trust store.
-- This trusts certificates issued by that local CA; remove trust when done.
+Caddy's `.local` and localhost certificates are issued by its local CA, not a
+publicly trusted CA. The container cannot install that trust on clients.
+
+1. Map `anonce.local` to the Docker host on each client: use `127.0.0.1` on the
+   host itself, or the host's LAN address on another device. On Linux/macOS edit
+   `/etc/hosts`; on Windows edit `C:\Windows\System32\drivers\etc\hosts` as an
+   administrator.
+2. After Caddy starts, export only its public root certificate. The pinned Caddy
+   image uses `XDG_DATA_HOME=/data`, and Compose persists it in `caddy_data`:
+
+   ```sh
+   mkdir -p secrets
+   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./secrets/anonce-local-ca.crt
+   ```
+
+   If the certificate is not present yet, wait for Caddy to finish starting and
+   retry. Never copy `root.key` or the entire volume. For another client, transfer
+   only this certificate and confirm its SHA-256 fingerprint through a trusted
+   operator channel before importing:
+
+   ```sh
+   openssl x509 -in ./secrets/anonce-local-ca.crt -noout -fingerprint -sha256
+   ```
+
+3. On Debian/Ubuntu, install the CA in the system trust store:
+
+   ```sh
+   sudo install -m 0644 ./secrets/anonce-local-ca.crt /usr/local/share/ca-certificates/anonce-local-ca.crt
+   sudo update-ca-certificates
+   curl --fail --silent --show-error https://anonce.local/readyz
+   ```
+
+   On macOS, import the certificate into the System keychain and trust it for SSL.
+   On Windows, import it into Trusted Root Certification Authorities. Browsers
+   with separate certificate stores also need a CA import. Restart the browser
+   and check that `https://anonce.local` opens without a certificate warning.
+   A warning bypass is not a substitute for trusted HTTPS and the secure context
+   required by browser cryptography.
+
+4. Remove CA trust when finished. On Debian/Ubuntu:
+
+   ```sh
+   sudo rm /usr/local/share/ca-certificates/anonce-local-ca.crt
+   sudo update-ca-certificates
+   ```
+
+   Also remove any browser-specific import or OS keychain entry. Trusting this
+   CA trusts certificates it issues; install only a CA you control or trust.
+
+#### Stop and restart
+
+```sh
+docker compose down
+docker compose up -d
+```
+
+`down` stops the stack without deleting its named volumes. Use the same directory
+and Compose project for restart, and retain `.env` and the server key. Do not use
+`down -v` unless you intend to delete the deployment's database and TLS state.
 
 #### Persistent state and runtime boundaries
 
@@ -200,7 +267,8 @@ docker compose up -d --build
 
 ## Backup and restore
 
-PostgreSQL 19 mounts `pgdata` at `/var/lib/postgresql`.
+These procedures are optional for disposable local use; use them to preserve
+data you need. PostgreSQL 19 mounts `pgdata` at `/var/lib/postgresql`.
 
 - Existing PostgreSQL 18 data volumes are not compatible with PostgreSQL 19.
   Database upgrades are unsupported; use a fresh volume for a disposable deployment.

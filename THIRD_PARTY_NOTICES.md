@@ -7,7 +7,7 @@
 - SJCL is used under its BSD-2-Clause option.
 - Platform-specific optional packages not installed here retain the licenses
   recorded in `package-lock.json` and their distributions.
-- The self-hosted Geist variable font (Geist 1.9.1) is licensed under SIL Open Font
+- The self-hosted Geist variable font is licensed under SIL Open Font
   License 1.1; its license text ships in `web/assets/licenses/GEIST-LICENSE.txt`.
 - Self-hosted Lucide SVG icons are licensed under ISC; each icon retains its
   `lucide-static` license header. The license text ships in `web/assets/licenses/LUCIDE-LICENSE.txt`.
@@ -54,7 +54,7 @@ limitations under the License.
 
 License: MIT. Source: git+https://github.com/evanw/esbuild.git.
 
-## @hpke/chacha20poly1305 1.8.0
+## @hpke/chacha20poly1305 1.8.1
 
 License: MIT. Source: git+https://github.com/dajiaji/hpke-js.git.
 
@@ -84,7 +84,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @hpke/common 1.11.0
+## @hpke/common 1.13.0
 
 License: MIT. Source: git+https://github.com/dajiaji/hpke-js.git.
 
@@ -114,7 +114,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @hpke/core 1.10.0
+## @hpke/core 1.10.1
 
 License: MIT. Source: git+https://github.com/dajiaji/hpke-js.git.
 
@@ -144,7 +144,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @hpke/dhkem-x25519 1.8.0
+## @hpke/dhkem-x25519 1.8.1
 
 License: MIT. Source: git+https://github.com/dajiaji/hpke-js.git.
 
@@ -784,7 +784,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## hash-wasm 4.12.0
+## hash-wasm 4.13.0
 
 License: MIT. Source: git+https://github.com/Daninet/hash-wasm.git.
 
@@ -831,7 +831,7 @@ Special thank you to the authors of original C algorithms:
 - Yann Collet
 ```
 
-## playwright 1.64.1
+## playwright 1.65.2
 
 License: Apache-2.0. Source: git+https://github.com/microsoft/playwright.git.
 
@@ -1052,7 +1052,7 @@ This software contains code derived from the Puppeteer project (https://github.c
 available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
 ```
 
-## playwright-core 1.64.1
+## playwright-core 1.65.2
 
 License: Apache-2.0. Source: git+https://github.com/microsoft/playwright.git.
 

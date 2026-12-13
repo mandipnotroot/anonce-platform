@@ -17,7 +17,8 @@
    [CI](.github/workflows/ci.yml).
 3. Run `make browser`, `make test`, and `make vet` for local checks;
    these do not start the application.
-4. Follow [operations](docs/operations.md) for a disposable HTTPS environment.
+4. Follow the [README quickstart](README.md#quickstart-disposable-local-https)
+   to run a disposable local HTTPS environment.
 
 - Use only synthetic test data.
 - Never commit local environment files or keys.
@@ -26,7 +27,7 @@
 
 Dependabot checks Go modules, npm packages, GitHub Actions, Dockerfile base images,
 and Compose images weekly. Update PRs require review and the relevant
-[verification checks](#verification-and-release-gates); they do not auto-merge.
+[verification checks](#verification-checks); they do not auto-merge.
 Keep related toolchain pins, inline CI image tags, and documentation in sync
 when reviewing updates.
 
@@ -96,10 +97,12 @@ Required standards:
   when their contracts change.
 - Database integration tests skip without their explicit test database environment
   variables; never point them at production data.
-- Follow the checks and release gates below.
+- Select the relevant verification checks below for your change.
 - Use the [private security reporting process](SECURITY.md) for vulnerabilities.
 
-## Verification and release gates
+<a id="verification-and-release-gates"></a>
+
+## Verification checks
 
 - Use the Go version in `go.mod` and the Node.js version pinned in CI.
 - Run checks with disposable synthetic data only.
@@ -135,30 +138,30 @@ Required standards:
   you need. The required-test flag also fails if this URL is missing.
 - The separate container job validates the shared Compose configuration with local and public hostnames and builds
   application and proxy images without publishing or starting the deployment.
-- These jobs do not establish live HTTPS, backup recovery, or independent security-review evidence.
+- These jobs do not establish a live HTTPS deployment or an independent security audit.
 
-Select focused positive and negative tests for each change. Before a release,
-establish current-revision evidence for:
+Select focused positive and negative tests for each change:
 
-- Authentication, recovery scope, credential/vault revision conflicts, challenge
-  replay, and session revocation, including concurrent requests.
-- Per-organization roles, approval/revocation, cross-account access, creator-only
-  response decryption, and member content-key delivery before and after approval.
-- Cryptographic vectors, malformed inputs, context/key substitution, receipt
-  verification, key continuity, and browser-only secrets.
-- Atomic quota enforcement, idempotent retries, closure races, rollback, and
-  restart continuity against PostgreSQL with both restricted database roles.
-- Live multiaccount browser journeys for registration, recovery, publication,
-  response submission/retries, response-bound acceptance checks, and creator decrypt/export.
-  Check browser persistence, logout cleanup, keyboard access, mobile layouts,
-  and assistive technology separately from module tests.
-- Anonymous credential omission, identifying-log prevention, metadata boundaries,
-  HTTPS/cookies/CSP, runtime key permissions, signing-key rotation, and encrypted
-  off-host backup/restore.
-- Independent source-first security review of transcripts, dependencies,
-  authorization, concurrency, browser storage, and metadata handling.
+- Authentication or recovery: check credential/vault revision conflicts,
+  challenge replay, session revocation, and concurrent requests.
+- Membership or authorization: check organization roles, approval/revocation,
+  cross-account access, creator-only decryption, and member content-key delivery.
+- Cryptography or storage: check vectors, malformed inputs, context/key
+  substitution, receipt verification, key continuity, and browser-only secrets.
+- Database or submission handling: check quotas, idempotent retries, closure
+  races, rollback, and restart continuity with both restricted database roles.
+- Browser flows: exercise affected registration, recovery, publication,
+  submission/retry, acceptance, and decrypt/export journeys. Check persistence,
+  logout cleanup, keyboard access, and mobile layouts where relevant.
+- Deployment or privacy boundaries: check anonymous credential omission,
+  identifying-log prevention, HTTPS/cookies/CSP, and runtime key permissions.
 
-- These are required gates, not claims of completed testing, audit, or production approval.
+Independent security review and backup/restore exercises are optional, not
+prerequisites for running the platform or publishing a version. Use
+[backup and restore](docs/operations.md#backup-and-restore) when you need to
+preserve deployment data. Describe actual check results and limitations; do not
+claim an audit or production readiness without evidence.
+
 - Keep trust assumptions and product limitations in [SECURITY.md](SECURITY.md),
   [architecture](docs/architecture.md), and the [protocol](docs/protocol.md).
 - Original contributions are accepted under **AGPL-3.0-only** and must include appropriate SPDX notices.

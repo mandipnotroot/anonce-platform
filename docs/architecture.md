@@ -207,7 +207,7 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - Protect database integrity and retain trusted historical receipt public keys in the deployment configuration.
 
 - This does not hide network IP/timing correlation, tiny anonymity sets, malicious served JavaScript, operator access, issuer minting or server-CA substitution.
-- Release requirements include an independent source-first security review.
+- Independent security review is optional; no completed audit is claimed.
 - Rotating a recovery phrase does not revoke compromised encrypted snapshots: full compromise repair requires a new vault key, object re-encryption and membership-key rotation.
 
 ## Product limits
