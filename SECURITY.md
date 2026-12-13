@@ -4,8 +4,7 @@
 
 ## Supported versions
 
-- Anonce is unreleased. Security fixes target the current development version;
-  no released production version is supported.
+- Security fixes target the latest release, v0.1.0. No production version is supported.
 - Do not use Anonce for sensitive production data. No independent security audit
   or production-readiness assurance is claimed.
 

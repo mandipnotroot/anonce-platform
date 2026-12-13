@@ -3,7 +3,7 @@
 # Changelog
 
 - Notable changes follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
-- Future releases will follow [Semantic Versioning](https://semver.org/).
+- Releases follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 

@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/mandipnotroot/anonce-platform/actions/workflows/ci.yml"><img src="https://github.com/mandipnotroot/anonce-platform/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="License: AGPL-3.0-only"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/status-pre--release-orange.svg" alt="Pre-release"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/status-released-orange.svg" alt="Released"></a>
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 A Go/PostgreSQL modular monolith serves HTML, CSS, and vanilla browser ES modules
 with locally bundled cryptography and same-origin HTTPS.
 
-Anonce is pre-release; use synthetic data. See the
+Anonce is released; use synthetic data. See the
 [security limitations](SECURITY.md#security-limitations).
 
 ## Features and browser usage
