@@ -2,6 +2,8 @@
 // Focused browser check for workspace navigation at responsive breakpoints.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
 const webURL = new URL("../web/", import.meta.url);
@@ -26,7 +28,7 @@ const icons = new Map(
   ),
 );
 const ui = await readFile(new URL("ui.js", webURL), "utf8");
-const frameStart = ui.indexOf('function frame(body, title = "Workspace") {');
+const frameStart = ui.indexOf("function frame(body, title) {");
 const assignmentStart = ui.indexOf("root.innerHTML = ", frameStart);
 const assignmentEnd =
   ui.indexOf(";\n  renderButtonIcons();", assignmentStart) + 1;
@@ -36,7 +38,8 @@ assert.ok(
 );
 const markupAssignment = ui.slice(assignmentStart, assignmentEnd);
 const widths = [320, 375, 390, 640, 768, 1280, 1365];
-const artifactDir = process.env.ANONCE_UI_ARTIFACT_DIR || "/tmp/anonce-ui";
+const artifactDir =
+  process.env.ANONCE_UI_ARTIFACT_DIR || join(tmpdir(), "anonce-ui");
 const browser = await chromium.launch({ headless: true });
 // This prepares trusted repository fixtures, not arbitrary untrusted HTML.
 // DOMParser keeps scripts inert until they have been deliberately removed.
@@ -165,7 +168,7 @@ try {
   );
   const workspaceName =
     "Design workspace with a deliberately long organization name for responsive header checks";
-  const workspaceLabel = `<div class="workspace-label" aria-label="Current workspace: ${workspaceName}"><span class="workspace-icon">${icon("building-2")}</span><strong>${workspaceName}</strong></div>`;
+  const workspaceLabel = `<div class="workspace-label" aria-label="Current organization: ${workspaceName}"><span class="workspace-icon">${icon("building-2")}</span><strong>${workspaceName}</strong></div>`;
   renderFrame(
     root,
     "",
@@ -182,7 +185,7 @@ try {
     workspaceLabel,
   );
   await page.setContent(
-    `<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css.replace("url('./assets/geist-variable.woff2')", `url('data:font/woff2;base64,${font.toString("base64")}')`)}</style>${root.innerHTML.replaceAll("./assets/branding/anonce-logo-on-light.svg", `data:image/svg+xml;base64,${brandLight}`).replaceAll("./assets/branding/anonce-logo-on-dark.svg", `data:image/svg+xml;base64,${brandDark}`)}`,
+    `<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css.replace("url('./assets/geist-variable.woff2')", `url('data:font/woff2;base64,${font.toString("base64")}')`)}</style><div id="app" class="app">${root.innerHTML.replaceAll("./assets/branding/anonce-logo-on-light.svg", `data:image/svg+xml;base64,${brandLight}`).replaceAll("./assets/branding/anonce-logo-on-dark.svg", `data:image/svg+xml;base64,${brandDark}`)}</div>`,
   );
   assert.equal(
     await page
@@ -272,7 +275,7 @@ try {
       assert.equal(result.workspace, workspaceName);
       assert.equal(
         result.workspaceLabel,
-        `Current workspace: ${workspaceName}`,
+        `Current organization: ${workspaceName}`,
       );
       assert.equal(result.desktopSpacing, '" "');
       if (width <= 640) {
@@ -418,7 +421,7 @@ try {
           ),
           `footer hidden behind bottom navigation at ${width}px`,
         );
-      } else
+      } else {
         assert.equal(
           await page
             .locator(".site-header")
@@ -426,6 +429,40 @@ try {
           true,
           `sticky header lost after scroll at ${width}px`,
         );
+        // Scrolled content must pass under the bar all the way to both window
+        // edges, including beside the centered 1248px column on wide screens.
+        assert.equal(
+          await page.evaluate(() => {
+            const bar = document.querySelector(".site-header");
+            const y = bar.getBoundingClientRect().height / 2;
+            return [1, innerWidth / 2, innerWidth - 2].every(
+              (x) =>
+                document.elementFromPoint(x, y)?.closest(".site-header") ===
+                bar,
+            );
+          }),
+          true,
+          `sticky header does not cover the window width at ${width}px`,
+        );
+      }
+      assert.equal(
+        await page.evaluate(() => {
+          const bar = document
+            .querySelector(".site-header")
+            .getBoundingClientRect();
+          const brand = document
+            .querySelector(".brand")
+            .getBoundingClientRect();
+          const main = document.querySelector("main").getBoundingClientRect();
+          return (
+            Math.abs(bar.left) <= 1 &&
+            Math.abs(bar.right - innerWidth) <= 1 &&
+            Math.abs(brand.left - main.left) <= 1
+          );
+        }),
+        true,
+        `header bar is not full width or its content is misaligned with the page at ${width}px`,
+      );
       assert.equal(
         await page
           .locator(".site-header")

@@ -51,10 +51,14 @@ window.addEventListener(
   (event) => {
     const target = event.target;
     if (target instanceof HTMLImageElement && target.classList.contains("icon"))
-      target.style.visibility = "hidden";
+      target.classList.add("icon-failed");
   },
   true,
 );
+// The organization name limit is in UTF-8 bytes and not exposed by the public
+// configuration; see docs/protocol.md and internal/protocol/limits.go.
+const MAX_ORGANIZATION_NAME_BYTES = 200;
+const utf8Length = (value) => new TextEncoder().encode(value).length;
 const canCreateReviews = (organization) =>
   isApprovedOrganization(organization) &&
   ["owner", "admin", "reviewer"].includes(organization?.role);
@@ -66,7 +70,7 @@ const canManageMemberships = (organization) =>
 const loadMembersIfAllowed = (organization, load) => {
   if (canManageMemberships(organization)) load();
 };
-const isWorkspaceRouteAllowed = (account, route) =>
+const isRouteAllowedForScope = (account, route) =>
   account?.scope === "full" || route === "account";
 const isPermissionError = (error) =>
   error?.status === 403 ||
@@ -247,7 +251,20 @@ function setButtonText(control, text) {
   if (name) control.insertAdjacentHTML("afterbegin", icon(name));
   else if (existing) control.prepend(existing);
 }
-function frame(body, title = "Workspace") {
+// Disable a control while its request runs so repeated activation cannot send
+// it twice. Call the returned function to restore the control after a failure
+// or after an action that leaves the page in place.
+function lockControl(control, busyText) {
+  const idleText = control.textContent.trim();
+  control.disabled = true;
+  if (busyText) setButtonText(control, busyText);
+  return () => {
+    if (!control.isConnected) return;
+    control.disabled = false;
+    if (busyText) setButtonText(control, idleText);
+  };
+}
+function frame(body, title) {
   root.setAttribute("aria-busy", "false");
   document.title = `${title} · Anonce`;
   const sourceURL = esc(api.getSourceURL());
@@ -255,13 +272,9 @@ function frame(body, title = "Workspace") {
   const active = path()[0];
   const workspaceLabel =
     session && currentOrg
-      ? `<div class="workspace-label" title="${esc(currentOrg.name || "Organization")}" aria-label="Current workspace: ${esc(currentOrg.name || "Organization")}"><span class="workspace-icon">${icon("building-2")}</span><strong>${esc(currentOrg.name || "Organization")}</strong></div>`
+      ? `<div class="workspace-label" title="${esc(currentOrg.name || "Organization")}" aria-label="Current organization: ${esc(currentOrg.name || "Organization")}"><span class="workspace-icon">${icon("building-2")}</span><strong>${esc(currentOrg.name || "Organization")}</strong></div>`
       : "";
-  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><div class="shell"><header class="site-header"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${workspaceLabel}${session ? `<nav class="nav" aria-label="Workspace"><a href="#/" aria-label="Overview" ${!active ? 'aria-current="page"' : ""} class="${!active ? "active" : ""}"><span class="nav-item">${icon("house")}<span>Overview</span></span></a><a href="#/orgs" aria-label="Organizations" ${active === "orgs" ? 'aria-current="page"' : ""} class="${active === "orgs" ? "active" : ""}"><span class="nav-item">${icon("building-2")}<span>Organizations</span></span></a><a href="#/account" aria-label="Account and recovery" ${active === "account" ? 'aria-current="page"' : ""} class="${active === "account" ? "active" : ""}"><span class="nav-item">${icon("user-round")}<span class="nav-label"><span>Account</span><span class="nav-detail">&amp; recovery</span></span></span></a></nav>` : ""}<div class="header-account">${session ? esc(session.email || "Member") : active === "register" || active === "recover" ? '<a href="#/login">Sign in</a>' : '<a href="#/register">Create account</a>'}</div></header><main class="main" id="main-content" tabindex="-1"><div class="content">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p>${sourceLink}</footer></div>`;
-  if (session?.scope !== "full")
-    root
-      .querySelectorAll('.nav a[href="#/"], .nav a[href="#/orgs"]')
-      .forEach((link) => link.remove());
+  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><header class="site-header"><div class="site-header-inner"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${workspaceLabel}${session ? `<nav class="nav" aria-label="Main">${session.scope === "full" ? `<a href="#/" aria-label="Overview" ${!active ? 'aria-current="page"' : ""} class="${!active ? "active" : ""}"><span class="nav-item">${icon("house")}<span>Overview</span></span></a><a href="#/orgs" aria-label="Organizations" ${active === "orgs" ? 'aria-current="page"' : ""} class="${active === "orgs" ? "active" : ""}"><span class="nav-item">${icon("building-2")}<span>Organizations</span></span></a>` : ""}<a href="#/account" aria-label="Account and recovery" ${active === "account" ? 'aria-current="page"' : ""} class="${active === "account" ? "active" : ""}"><span class="nav-item">${icon("user-round")}<span class="nav-label"><span>Account</span><span class="nav-detail">&amp; recovery</span></span></span></a></nav>` : ""}<div class="header-account">${session ? esc(session.email || "Member") : active === "register" || active === "recover" ? '<a href="#/login">Sign in</a>' : '<a href="#/register">Create account</a>'}</div></div></header><div class="shell${session ? " has-nav" : ""}"><main class="main" id="main-content" tabindex="-1"><div class="content">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p>${sourceLink}</footer></div>`;
   renderButtonIcons();
   root.querySelector(".skip-link").addEventListener("click", (event) => {
     event.preventDefault();
@@ -316,14 +329,15 @@ function bindDisclosure(toggleSelector, areaSelector) {
   toggle.setAttribute("aria-controls", area.id);
   toggle.setAttribute("aria-expanded", "false");
   toggle.addEventListener("click", () => {
-    const opening = area.classList.contains("hidden");
-    area.classList.toggle("hidden");
+    const opening = area.hidden;
+    area.hidden = !opening;
     toggle.setAttribute("aria-expanded", String(opening));
     if (opening) area.querySelector("input,select,textarea")?.focus();
   });
 }
-const retryAction =
-  '<button class="button secondary" type="button" data-retry data-icon="rotate-cw">Try again</button>';
+function retryButton(attributes = "data-retry") {
+  return `<button class="button secondary" type="button" ${attributes} data-icon="rotate-cw">Try again</button>`;
+}
 function head(title, sub, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p class="subtitle">${esc(sub)}</p>` : ""}</div>${action}</div>`;
 }
@@ -355,7 +369,7 @@ function button(label, href, cls = "", iconName = "") {
   return `<a class="button ${cls}"${actionIcon} href="#/${href}">${esc(label)}</a>`;
 }
 function recoveryPhrasePanel(words, prefix = "recovery") {
-  return `<div class="word-grid">${words.map((w, i) => `<div class="word"><b>${String(i + 1).padStart(2, "0")}</b>${esc(w)}</div>`).join("")}</div><div class="recovery-actions"><button id="${prefix}-copy" class="button secondary" data-icon="copy" type="button">${icon("copy")}Copy phrase</button><button id="${prefix}-download" class="button secondary" data-icon="download" type="button">${icon("download")}Download .txt</button></div>`;
+  return `<div class="word-grid">${words.map((w, i) => `<div class="word"><b>${String(i + 1).padStart(2, "0")}</b>${esc(w)}</div>`).join("")}</div><div class="recovery-actions"><button id="${prefix}-copy" class="button secondary" data-icon="copy" type="button">Copy phrase</button><button id="${prefix}-download" class="button secondary" data-icon="download" type="button">Download .txt</button></div>`;
 }
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -380,7 +394,7 @@ function bindRecoveryPhraseTools(words, prefix = "recovery") {
     try {
       await navigator.clipboard.writeText(phraseText);
       if (copyButton.isConnected && phrase === words)
-        toast("Phrase copied.", "success");
+        toast("Recovery phrase copied.", "success");
     } catch {
       if (copyButton.isConnected && phrase === words)
         toast(
@@ -407,7 +421,7 @@ function bind(form, fn) {
     if (b) {
       b.disabled = true;
       b.dataset.old = b.textContent;
-      setButtonText(b, "Please wait…");
+      setButtonText(b, b.dataset.busy || "Please wait…");
     }
     try {
       await fn(new FormData(form), form);
@@ -430,12 +444,12 @@ async function load() {
   const respondHash = routeHash();
   if (hasUnsupportedResponseRoute(route, respondHash)) {
     frame(
-      emptyCard(
+      `${head("Respond", "")}${emptyCard(
         "Unsupported response link",
-        "Open this review from your signed-in dashboard instead.",
-        button("Go to overview", ""),
+        "Open this review from your signed-in overview instead.",
+        button("Back to overview", ""),
         "triangle-alert",
-      ),
+      )}`,
       "Respond",
     );
     return;
@@ -475,18 +489,19 @@ async function load() {
   }
   if (!route[0]) {
     frame(
-      `${head("Overview", "")}<section class="card empty overview-loading" role="status" aria-live="polite" aria-busy="true"><span class="loading-indicator" aria-hidden="true"></span><span>Loading your overview…</span></section>`,
+      `${head("Overview", "")}${loadingCard("Loading your overview…")}`,
       "Overview",
     );
   }
-  if (!isWorkspaceRouteAllowed(session, route[0])) {
+  if (!isRouteAllowedForScope(session, route[0])) {
     frame(
-      emptyCard(
-        "Workspace unavailable",
-        "Your account is in recovery mode. Return to account settings to finish recovery.",
+      `${head("Finish recovery", "")}${emptyCard(
+        "Organizations are unavailable",
+        "Your account is in recovery mode. Open Account & recovery to finish recovery.",
         button("Account & recovery", "account"),
-      ),
-      "Workspace",
+        "triangle-alert",
+      )}`,
+      "Finish recovery",
     );
     return;
   }
@@ -511,21 +526,21 @@ async function load() {
   const p = path();
   if (p[0] === "invite" && p[1]) {
     frame(
-      `${head("You’re invited", "Accepting adds your account to the organization that shared this link.")}<section class="card form-card"><p class="member-help">Accept only if you recognize who sent you the invitation.</p><button class="button" id="accept-invite">Accept invitation</button></section>`,
+      `${head("You’re invited", "Accepting asks to join the organization that shared this link. An owner or admin must approve you before you can open it.")}<section class="card form-card"><p class="member-help">Accept only if you recognize who sent you the invitation.</p><button class="button" id="accept-invite">Accept invitation</button></section>`,
       "Invitation",
     );
     document.querySelector("#accept-invite").onclick = async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      setButtonText(button, "Accepting…");
+      const unlock = lockControl(event.currentTarget, "Accepting…");
       try {
         await api.acceptInvite({ token: p[1] });
-        toast("Invitation accepted.", "success");
+        toast(
+          "Invitation accepted. An owner or admin must approve your membership.",
+          "success",
+        );
         go("/orgs");
       } catch (e) {
         toast(say(e));
-        button.disabled = false;
-        setButtonText(button, "Accept invitation");
+        unlock();
       }
     };
     return;
@@ -535,7 +550,7 @@ async function load() {
   if (p[0] === "review" && p[1]) return renderReview(p[1], p[2], isCurrentLoad);
   if (organizationError) {
     frame(
-      `${head("Organizations unavailable", "We couldn’t load your organizations. Try again shortly.")}${retryAction}`,
+      `${head(p[0] === "orgs" ? "Organizations" : "Overview", "")}${errorCard("Organizations unavailable", "We couldn’t load your organizations. Try again shortly.")}`,
       p[0] === "orgs" ? "Organizations" : "Overview",
     );
     toast(organizationError);
@@ -545,7 +560,7 @@ async function load() {
     const hasMemberships = orgs.length > 0;
     frame(
       hasMemberships
-        ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open workspaces. Check membership status or contact an organization owner.", button("View membership status", "orgs"), "clock-3")}`
+        ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open an organization. Check your membership status or contact an organization owner.", button("View membership status", "orgs"), "clock-3")}`
         : `${head("Get started", "Create an organization, then invite people who can review responses.")}${emptyCard("No organization yet", "Organizations keep reviews, members, and roles together.", button("Create organization", "orgs"), "building-2")}`,
       "Overview",
     );
@@ -559,7 +574,7 @@ async function load() {
   if (!isCurrentLoad() || currentOrg?.id !== orgId) return;
   if (reviewResult.status === "rejected") {
     frame(
-      `${head("Reviews unavailable", "We couldn’t load reviews. Try again shortly.")}${retryAction}`,
+      `${head("Overview", "")}${errorCard("Reviews unavailable", "We couldn’t load reviews. Try again shortly.")}`,
       "Overview",
     );
     toast(say(reviewResult.reason));
@@ -590,6 +605,12 @@ function formatReceiptTime(value) {
 function emptyCard(t, d, act = "", iconName = "inbox") {
   return `<section class="card empty"><span class="empty-icon">${icon(iconName)}</span><strong>${esc(t)}</strong>${d ? `<p>${esc(d)}</p>` : ""}${act ? `<div class="empty-action">${act}</div>` : ""}</section>`;
 }
+function errorCard(title, description, action = retryButton()) {
+  return emptyCard(title, description, action, "triangle-alert");
+}
+function loadingCard(text) {
+  return `<section class="card loading-card" role="status" aria-live="polite" aria-busy="true"><span class="loading-indicator" aria-hidden="true"></span><span>${esc(text)}</span></section>`;
+}
 function formError(roleAlert = false) {
   return `<p class="form-error"${roleAlert ? ' role="alert"' : ""}></p>`;
 }
@@ -602,13 +623,13 @@ function reviewFields({
   review = null,
 }) {
   const questions = review?.questions || [];
-  return `<div class="field"><label>Title</label><input name="title" required maxlength="160" ${review ? `value="${esc(review.title)}"` : 'placeholder="What would you like to learn?"'}></div><div class="field"><label>Description</label><textarea name="description" maxlength="${descriptionLimit}">${review ? esc(review.description) : ""}</textarea></div><div class="field"><label>Responses per member</label><input name="maxResponses" type="number" min="1" value="${review ? esc(review.maxResponses || 1) : "1"}" required></div><div class="inline"><div class="field"><label>Opens</label><input type="datetime-local" name="opensAt" value="${review ? dt(review.opensAt) : ""}"></div><div class="field"><label>Closes</label><input type="datetime-local" name="closesAt" value="${review ? dt(review.closesAt) : ""}"></div></div>${reviewQuestionEditor(maxQuestionLabelBytes, questions)}`;
+  return `<div class="field"><label>Title</label><input name="title" required maxlength="${api.MAX_TITLE_BYTES}" data-max-bytes="${api.MAX_TITLE_BYTES}" data-limit-label="Title" ${review ? `value="${esc(review.title)}"` : 'placeholder="What would you like to learn?"'}></div><div class="field"><label>Description</label><textarea name="description" data-max-bytes="${descriptionLimit}" data-limit-label="Description" maxlength="${descriptionLimit}">${review ? esc(review.description) : ""}</textarea><p class="help">Optional. Everyone who responds sees it.</p></div><div class="field"><label>Responses per member</label><input name="maxResponses" type="number" min="1" max="100" value="${review ? esc(review.maxResponses || 1) : "1"}" required><p class="help">How many times each member can respond, from 1 to 100.</p></div><div class="inline"><div class="field"><label>Opens</label><input type="datetime-local" name="opensAt" value="${review ? dt(review.opensAt) : ""}"><p class="help">Optional. Leave blank to open when published.</p></div><div class="field"><label>Closes</label><input type="datetime-local" name="closesAt" value="${review ? dt(review.closesAt) : ""}"><p class="help">Optional. Leave blank to stay open until you close it.</p></div></div>${reviewQuestionEditor(maxQuestionLabelBytes, questions)}`;
 }
 function renderHome() {
   const creatorReviews = reviews.filter(isReviewOwner);
   const canCreate = canCreateReviews(currentOrg);
   frame(
-    `${head("Overview", "", canCreate ? button("New review", "review/new", "", "plus") : "")}${renderPendingResponses()}${canCreate ? `<div class="stat-grid"><div class="card stat"><div class="stat-label">Your reviews shown</div><div class="stat-value">${creatorReviews.length}</div></div><div class="card stat"><div class="stat-label">Accepted responses</div><div class="stat-value">${aggregateCount("accepted_count", creatorReviews)}</div></div><div class="card stat"><div class="stat-label">Issued authorizations</div><div class="stat-value">${aggregateCount("issued_count", creatorReviews)}</div></div></div>` : ""}<div class="section-row"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Reviews" : "Reviews to respond to"}</h2></div>${
+    `${head("Overview", "", canCreate ? button("New review", "review/new", "", "plus") : "")}${renderPendingResponses()}${canCreate ? `<div class="stat-grid">${statCard("Your reviews shown", String(creatorReviews.length))}${statCard("Accepted responses", aggregateCount("accepted_count", creatorReviews))}${statCard("Issued authorizations", aggregateCount("issued_count", creatorReviews))}</div>${reviewNext ? '<p class="stat-note">Totals appear once every review is loaded.</p>' : ""}` : ""}<div class="section-row"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Reviews" : "Reviews to respond to"}</h2></div>${
       reviews.length
         ? `<div class="review-list">${reviews
             .map((r) => {
@@ -679,8 +700,7 @@ async function loadMoreReviews(event) {
       requestedOrgId: orgId,
       currentOrgId: currentOrg?.id,
     });
-  button.disabled = true;
-  setButtonText(button, "Loading…");
+  const unlock = lockControl(button, "Loading…");
   try {
     const result = await api.listReviews({
       orgId,
@@ -697,8 +717,7 @@ async function loadMoreReviews(event) {
   } catch (error) {
     if (!isCurrent()) return;
     toast(say(error));
-    button.disabled = false;
-    setButtonText(button, "Load more reviews");
+    unlock();
   }
 }
 function countText(value) {
@@ -722,18 +741,24 @@ function aggregateCount(key, rows = reviews) {
   }
   return String(total);
 }
+function statCard(label, value) {
+  const isFigure = /^\d+$/.test(value);
+  return `<div class="card stat"><div class="stat-label">${esc(label)}</div><div class="stat-value${isFigure ? "" : " stat-text"}">${esc(value)}</div></div>`;
+}
 function isReviewOwner(r) {
   return r.is_creator === true;
 }
 function renderPendingResponses() {
   if (pendingResponses === null) return "";
   if (!pendingResponses.length) return "";
-  return `<section class="pending-section"><h2 class="section-title">Responses to finish</h2><div class="review-list">${pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Submission still processing</small></div><button class="button secondary small" data-pending="${esc(item.pendingId)}">Check status</button></article>`).join("")}</div></section>`;
+  return `<section class="pending-section"><h2 class="section-title">Responses to finish</h2><div class="review-list">${pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Response still processing</small><small class="help" role="status" data-pending-status="${esc(item.pendingId)}"></small></div><button class="button secondary small" data-pending="${esc(item.pendingId)}">Check status</button></article>`).join("")}</div></section>`;
 }
 async function resumePending(pendingId, button) {
-  const old = button.textContent;
-  button.disabled = true;
-  setButtonText(button, "Checking…");
+  const status = button
+    .closest(".review-row")
+    .querySelector("[data-pending-status]");
+  status.textContent = "";
+  const unlock = lockControl(button, "Checking…");
   try {
     let result = await api.lookupReceipt({ pendingId });
     if (result.status !== "accepted")
@@ -742,21 +767,15 @@ async function resumePending(pendingId, button) {
       pendingResponses = pendingResponses.filter(
         (item) => item.pendingId !== pendingId,
       );
+      toast("Response accepted.", "success");
       renderHome();
-    } else {
-      setButtonText(button, "Still processing");
-      setTimeout(() => {
-        if (button.isConnected) {
-          button.disabled = false;
-          setButtonText(button, old);
-        }
-      }, 1800);
+      return;
     }
+    status.textContent = "Still processing. Check again shortly.";
   } catch (e) {
     toast(say(e));
-    setButtonText(button, old);
-    button.disabled = false;
   }
+  unlock();
 }
 function renderAuth(mode, intent = "") {
   let words = phrase;
@@ -768,8 +787,8 @@ function renderAuth(mode, intent = "") {
         : "Welcome back";
   let body =
     mode === "recover"
-      ? `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"></div><div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div><div class="field"><label for="password">New password</label><input id="password" name="newPassword" type="password" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit">Recover account</button></form>`
-      : `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="you@organization.org"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required autocomplete="${mode === "register" ? "new-password" : "current-password"}">${mode === "register" ? '<p class="help">At least 12 characters.</p>' : ""}</div>${formError()}<button class="button" type="submit">${mode === "register" ? "Create account" : "Sign in"}</button></form>`;
+      ? `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"></div><div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div><div class="field"><label for="password">New password</label><input id="password" name="newPassword" type="password" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit" data-busy="Recovering…">Recover account</button></form>`
+      : `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="you@organization.org"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required autocomplete="${mode === "register" ? "new-password" : "current-password"}">${mode === "register" ? '<p class="help">At least 12 characters.</p>' : ""}</div>${formError()}<button class="button" type="submit" data-busy="${mode === "register" ? "Creating account…" : "Signing in…"}">${mode === "register" ? "Create account" : "Sign in"}</button></form>`;
   const guidance =
     intent === "respond"
       ? "<p>Sign in to continue to this response form.</p>"
@@ -779,7 +798,7 @@ function renderAuth(mode, intent = "") {
           ? "<p>Next, you will save a 12-word recovery phrase. You need it if you forget your password.</p>"
           : mode === "recover"
             ? "<p>Use your 12-word phrase to set a new password. You will then get a new phrase to save.</p>"
-            : "<p>Sign in to your workspace.</p>";
+            : "<p>Sign in to your account.</p>";
   const alternatives =
     mode === "register"
       ? `<p class="help">Already have an account? <a href="${authHref("login")}">Sign in</a></p>`
@@ -787,7 +806,7 @@ function renderAuth(mode, intent = "") {
         ? `<p class="help">Remember your password? <a href="${authHref("login")}">Sign in</a></p>`
         : `<p class="help">New to Anonce? <a href="${authHref("register")}">Create an account</a></p><p class="help">Forgot your password? <a href="${authHref("recover")}">Recover your account</a></p>`;
   frame(
-    `<div class="auth-wrap"><section class="card auth-card">${words ? `<p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1><p>Write these 12 words down somewhere private. You cannot view them again.</p><div class="alert"><strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.</div>${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label><button id="continue" class="button" disabled>Continue to Anonce</button>` : `<h1>${title}</h1>${guidance}${body}<div class="divider"></div><div class="auth-links">${alternatives}</div>`}</section></div>`,
+    `<div class="auth-wrap"><section class="card auth-card">${words ? `<p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1><p>Write these 12 words down somewhere private. You cannot view them again, and you need them if you forget your password.</p><div class="alert"><strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.</div>${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label><button id="continue" class="button" disabled>Continue to Anonce</button>` : `<h1>${title}</h1>${guidance}${body}<div class="divider"></div><div class="auth-links">${alternatives}</div>`}</section></div>`,
     words ? "Save your recovery phrase" : mode === "login" ? "Sign in" : title,
   );
   if (words) {
@@ -841,12 +860,12 @@ function renderOrgs() {
   const canManage = canManageMemberships(currentOrg);
   const membersHeading =
     currentOrg && canManage
-      ? `<section class="members-section" aria-labelledby="members-heading"><div class="section-row"><div class="members-heading"><p class="members-context">${esc(currentOrg.name)}</p><h2 id="members-heading" class="section-title">Members</h2></div><div class="toolbar"><button class="button secondary small" id="add-toggle">${icon("user-plus")} Add by email</button><button class="button ghost small" id="invite-toggle">${icon("link-2")} Invite link</button></div></div></section>`
+      ? `<section class="members-section" aria-labelledby="members-heading"><div class="section-row"><div class="members-heading"><p class="members-context">${esc(currentOrg.name)}</p><h2 id="members-heading" class="section-title">Members</h2></div><div class="toolbar"><button class="button secondary small" id="add-toggle" data-icon="user-plus">Add by email</button><button class="button secondary small" id="invite-toggle" data-icon="link-2">Invite link</button></div></div></section>`
       : "";
   const roleOptions = (includeAdmin) =>
     `${includeAdmin ? '<option value="admin">Admin</option>' : ""}<option value="reviewer">Reviewer</option><option value="respondent">Respondent</option>`;
   frame(
-    `${head("Organizations", "", orgs.length ? `<button class="button" id="new-org">${icon("plus")} New organization</button>` : "")}<div id="org-form" class="card form-card${orgs.length ? " hidden" : ""}"><h2 class="section-title">${orgs.length ? "New organization" : "Create your first organization"}</h2><form id="create-org" class="form-spaced"><div class="field"><label for="orgname">Organization name</label><input id="orgname" name="name" required maxlength="100"><p class="help">Members see this name.</p></div>${formError()}<button class="button" type="submit">Create organization</button></form></div>${orgs.length ? `<div class="card org-list">${orgs.map((o) => `<div class="review-row org-row${o.id === currentOrg?.id ? " is-current" : ""}"><div class="avatar org-avatar">${icon("building-2")}</div><div class="review-info org-info"><strong>${esc(o.name)}</strong><div class="org-meta"><span class="org-role">${esc(o.role || "Member")}</span>${statusBadge(o.status || "active")}</div></div><button class="button secondary org-open" data-org="${esc(o.id)}" aria-pressed="${o.id === currentOrg?.id}" aria-label="${o.id === currentOrg?.id ? "Current workspace" : "Open"}: ${esc(o.name)}">${o.id === currentOrg?.id ? `${icon("check")} Current` : `${icon("arrow-right")} Open`}</button></div>`).join("")}</div>` : ""}${currentOrg && canManage ? `${membersHeading}<div id="add-area" class="card form-card hidden"><form id="add-member"><div class="inline"><div class="field"><label for="member-email">Member email</label><input id="member-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="person@organization.org"></div><div class="field"><label for="member-role">Role</label><select id="member-role" name="role">${roleOptions(currentOrg.role === "owner")}</select></div></div>${formError()}<button class="button" type="submit">${icon("user-plus")} Add member</button><p class="help">This adds an existing account immediately. New members can register first or join with an invite link.</p></form></div><div id="invite-area" class="card form-card hidden"><form id="invite"><div class="inline"><div class="field"><label for="invite-role">Role</label><select id="invite-role" name="role"><option value="reviewer">Reviewer</option><option value="respondent">Respondent</option></select></div><div class="field"><label for="invite-expires">Invite expires</label><input id="invite-expires" name="expiresAt" type="datetime-local" value="${dt(Date.now() + 7 * 86400000)}" required><p class="help">Up to 30 days from now.</p></div></div>${formError()}<button class="button" type="submit">${icon("link-2")} Create invite</button><div id="invite-result"></div></form></div><div id="member-area" class="card empty">Loading membership…</div>` : ""}`,
+    `${head("Organizations", "", orgs.length ? '<button class="button" id="new-org" data-icon="plus">New organization</button>' : "")}<div id="org-form" class="card form-card"${orgs.length ? " hidden" : ""}><h2 class="section-title">${orgs.length ? "New organization" : "Create your first organization"}</h2><form id="create-org" class="form-spaced"><div class="field"><label for="orgname">Organization name</label><input id="orgname" name="name" required maxlength="${MAX_ORGANIZATION_NAME_BYTES}" data-max-bytes="${MAX_ORGANIZATION_NAME_BYTES}" data-limit-label="Organization name"><p class="help">Members see this name.</p></div>${formError()}<button class="button" type="submit" data-busy="Creating…">Create organization</button></form></div>${orgs.length ? `<div class="card org-list">${orgs.map((o) => `<div class="review-row org-row${o.id === currentOrg?.id ? " is-current" : ""}"><div class="org-avatar">${icon("building-2")}</div><div class="review-info org-info"><strong>${esc(o.name)}</strong><div class="org-meta"><span class="org-role">${esc(o.role || "Member")}</span>${statusBadge(o.status || "active")}</div></div><button class="button secondary org-open" data-org="${esc(o.id)}" aria-pressed="${o.id === currentOrg?.id}" aria-label="${o.id === currentOrg?.id ? "Current organization" : "Open"}: ${esc(o.name)}" data-icon="${o.id === currentOrg?.id ? "check" : "arrow-right"}">${o.id === currentOrg?.id ? "Current" : "Open"}</button></div>`).join("")}</div>` : ""}${currentOrg && canManage ? `${membersHeading}<div id="add-area" class="card form-card" hidden><form id="add-member"><div class="inline"><div class="field"><label for="member-email">Member email</label><input id="member-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="person@organization.org"></div><div class="field"><label for="member-role">Role</label><select id="member-role" name="role">${roleOptions(currentOrg.role === "owner")}</select></div></div>${formError()}<button class="button" type="submit" data-busy="Adding…">Add member</button><p class="help">This adds an existing account immediately. New members can register first or join with an invite link.</p></form></div><div id="invite-area" class="card form-card" hidden><form id="invite"><div class="inline"><div class="field"><label for="invite-role">Role</label><select id="invite-role" name="role"><option value="reviewer">Reviewer</option><option value="respondent">Respondent</option></select></div><div class="field"><label for="invite-expires">Invite link expires</label><input id="invite-expires" name="expiresAt" type="datetime-local" value="${dt(Date.now() + 7 * 86400000)}" required><p class="help">Up to 30 days from now.</p></div></div>${formError()}<button class="button" type="submit" data-busy="Creating…">Create invite link</button><div id="invite-result"></div></form></div><div id="member-area">${loadingCard("Loading members…")}</div>` : ""}`,
     "Organizations",
   );
   document.querySelectorAll("[data-org]").forEach((button) => {
@@ -856,12 +875,12 @@ function renderOrgs() {
       button.hidden = true;
   });
   bindDisclosure("#new-org", "#org-form");
-  document.querySelector("#create-org") &&
-    bind("#create-org", async (fd) => {
-      await api.createOrganization({ name: fd.get("name") });
-      toast("Organization created.", "success");
-      load();
-    });
+  bindFormChecks(document.querySelector("#create-org"));
+  bind("#create-org", async (fd) => {
+    await api.createOrganization({ name: fd.get("name") });
+    toast("Organization created.", "success");
+    load();
+  });
   document.querySelectorAll("[data-org]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -896,14 +915,14 @@ function renderOrgs() {
           role: fd.get("role"),
           expiresAt,
         });
-      toast("Invitation created.", "success");
+      toast("Invite link created.", "success");
       document.querySelector("#invite-result").innerHTML =
-        `<div class="notice">Invite created. Share this link with the member:<div class="share-box"><input readonly value="${esc(location.origin + location.pathname + "#/invite/" + r.token)}" aria-label="Invitation link"><button class="button small" data-icon="copy" type="button" id="copy">Copy</button></div></div>`;
+        `<div class="notice invite-notice">Invite link created. Share it with one person: it works once, expires at the time you chose, and anyone who has it can ask to join.<div class="share-box"><input readonly value="${esc(location.origin + location.pathname + "#/invite/" + r.token)}" aria-label="Invite link"><button class="button small" data-icon="copy" type="button" id="copy">Copy</button></div></div>`;
       renderButtonIcons(document.querySelector("#invite-result"));
       document.querySelector("#copy").onclick = () =>
         copyText(
           location.origin + location.pathname + "#/invite/" + r.token,
-          "Invitation link",
+          "Invite link",
         );
     });
     loadMembersIfAllowed(currentOrg, loadMembers);
@@ -912,14 +931,14 @@ function renderOrgs() {
 async function loadMembers() {
   const organization = currentOrg,
     orgId = organization.id;
-  let box = document.querySelector("#member-area");
+  const box = document.querySelector("#member-area");
   try {
     const rows = (await api.listMembers({ orgId })).items;
     if (!box.isConnected || currentOrg?.id !== orgId) return;
     const owner = organization.role === "owner";
     const admin = organization.role === "admin";
     box.innerHTML = rows.length
-      ? `<div class="table-wrap"><table class="simple-table"><thead><tr><th>Email</th><th>Role</th><th>Status</th>${owner || admin ? "<th>Actions</th>" : ""}</tr></thead><tbody>${rows
+      ? `<div class="card member-table-card"><div class="table-wrap"><table class="simple-table"><thead><tr><th>Email</th><th>Role</th><th>Status</th>${owner || admin ? "<th>Actions</th>" : ""}</tr></thead><tbody>${rows
           .map((m) => {
             const memberId = m.id || m.memberId;
             const memberRole = String(m.role || "member").toLowerCase();
@@ -934,10 +953,11 @@ async function loadMembers() {
             const canRevoke = manageable && memberStatus !== "revoked";
             return `<tr><td data-label="Email"><span class="member-email">${icon("mail")}<span>${esc(m.email || "Email unavailable")}</span></span></td><td data-label="Role">${editableRole ? `<label class="sr-only" for="role-${esc(memberId)}">Role for ${esc(m.email || "member")}</label><select id="role-${esc(memberId)}" data-role="${esc(memberId)}" aria-label="Role for ${esc(m.email || "member")}">${owner ? `<option value="admin" ${memberRole === "admin" ? "selected" : ""}>Admin</option>` : ""}<option value="reviewer" ${memberRole === "reviewer" ? "selected" : ""}>Reviewer</option><option value="respondent" ${memberRole === "respondent" ? "selected" : ""}>Respondent</option></select>` : `<span class="member-role">${esc(m.role || "Member")}</span>`}</td><td data-label="Status">${statusBadge(memberStatus)}</td>${owner || admin ? `<td class="member-actions" data-label="Actions">${manageable && memberStatus === "pending" ? `<button class="icon-btn" data-approve="${esc(memberId)}" aria-label="Approve ${esc(m.email || "member")}" title="Approve">${icon("check")}</button>` : ""}${canRevoke ? `<button class="icon-btn danger-icon" data-revoke="${esc(memberId)}" aria-label="Revoke ${esc(m.email || "member")}" title="Revoke">${icon("trash-2")}</button>` : ""}</td>` : ""}</tr>`;
           })
-          .join("")}</tbody></table></div>`
-      : emptyCard("No members yet", "");
+          .join("")}</tbody></table></div></div>`
+      : emptyCard("No members yet", "Members you add or approve appear here.");
     box.querySelectorAll("[data-role]").forEach((select) =>
       select.addEventListener("change", async () => {
+        select.disabled = true;
         try {
           await api.changeMemberRole({
             orgId,
@@ -945,16 +965,17 @@ async function loadMembers() {
             role: select.value,
           });
           toast("Member role updated.", "success");
-          loadMembers();
         } catch (e) {
           toast(say(e));
-          loadMembers();
         }
+        // Reload either way so the list always shows the saved role.
+        loadMembers();
       }),
     );
     box.querySelectorAll("[data-approve]").forEach(
       (b) =>
         (b.onclick = async () => {
+          const unlock = lockControl(b);
           try {
             await api.approveMember({
               orgId,
@@ -964,34 +985,54 @@ async function loadMembers() {
             loadMembers();
           } catch (e) {
             toast(say(e));
+            unlock();
           }
         }),
     );
     box.querySelectorAll("[data-revoke]").forEach(
       (b) =>
         (b.onclick = async () => {
-          if (confirm("Revoke this membership?"))
-            try {
-              await api.revokeMember({
-                orgId,
-                memberId: b.dataset.revoke,
-              });
-              toast("Membership revoked.", "success");
-              loadMembers();
-            } catch (e) {
-              toast(say(e));
-            }
+          const member = rows.find(
+            (m) => (m.id || m.memberId) === b.dataset.revoke,
+          );
+          if (
+            !confirm(
+              `Revoke ${member?.email || "this member"}? They lose access to this organization’s reviews but keep anything they already received.`,
+            )
+          )
+            return;
+          const unlock = lockControl(b);
+          try {
+            await api.revokeMember({
+              orgId,
+              memberId: b.dataset.revoke,
+            });
+            toast("Membership revoked.", "success");
+            loadMembers();
+          } catch (e) {
+            toast(say(e));
+            unlock();
+          }
         }),
     );
   } catch (e) {
     if (!box.isConnected || currentOrg?.id !== orgId) return;
-    box.textContent = "Membership could not be loaded.";
+    box.innerHTML = errorCard(
+      "Members could not be loaded",
+      "Try again shortly.",
+      retryButton("data-retry-members"),
+    );
+    renderButtonIcons(box);
+    box.querySelector("[data-retry-members]").onclick = () => {
+      box.innerHTML = loadingCard("Loading members…");
+      loadMembers();
+    };
     toast(say(e));
   }
 }
 async function renderAccount() {
   frame(
-    `${head("Account & recovery", session.email ? `Signed in as ${session.email}` : "")}<section class="card form-card"><h2 class="section-title">Change password</h2><form id="password" class="form-spaced"><div class="field"><label>Current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div><div class="field"><label>New password</label><input type="password" name="newPassword" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit">Update password</button></form></section><section class="card form-card"><h2 class="section-title">Recovery phrase</h2><p class="subtitle">Replacing it disables your old phrase.</p><form id="rotate" class="form-spaced"><div class="field"><label>Confirm with current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div>${formError()}<button class="button secondary" type="submit">Rotate recovery phrase</button></form><div id="new-phrase"></div></section><section class="card form-card account-row"><div><h2 class="section-title">Sign out</h2><p class="subtitle">You will need your password to sign in again.</p></div><button id="logout" class="button secondary">Sign out</button></section>`,
+    `${head("Account & recovery", session.email ? `Signed in as ${session.email}` : "")}<section class="card form-card"><h2 class="section-title">Change password</h2><form id="password" class="form-spaced"><div class="field"><label>Current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div><div class="field"><label>New password</label><input type="password" name="newPassword" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit" data-busy="Updating…">Update password</button></form></section><section class="card form-card"><h2 class="section-title">Recovery phrase</h2><p class="subtitle">Replacing it disables your old phrase.</p><form id="rotate" class="form-spaced"><div class="field"><label>Confirm with current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div>${formError()}<button class="button secondary" type="submit" data-busy="Replacing…">Replace recovery phrase</button></form><div id="new-phrase"></div></section><section class="card form-card account-row"><div><h2 class="section-title">Sign out</h2><p class="subtitle">You will need your password to sign in again.</p></div><button id="logout" class="button secondary">Sign out</button></section>`,
     "Account",
   );
   bind("#password", async (fd) => {
@@ -1026,14 +1067,14 @@ async function renderAccount() {
       "success",
     );
     document.querySelector("#new-phrase").innerHTML =
-      `<div class="alert"><strong>Save your new phrase now.</strong> The old phrase is replaced. Copies and downloaded files are sensitive recovery credentials.</div>${recoveryPhrasePanel(phrase, "rotated-recovery")}<label class="check"><input id="rotated-saved" type="checkbox"> I saved the new phrase</label>`;
+      `<div class="alert"><strong>Save your new phrase now.</strong> The old phrase is replaced. Copies and downloaded files are sensitive recovery credentials.</div>${recoveryPhrasePanel(phrase, "rotated-recovery")}<label class="check"><input id="rotated-saved" type="checkbox"> I saved my new 12-word phrase somewhere safe.</label>`;
     renderButtonIcons(document.querySelector("#new-phrase"));
     bindRecoveryPhraseTools(phrase, "rotated-recovery");
     document.querySelector("#rotated-saved").onchange = (e) => {
       if (e.target.checked && e.target.isConnected && phrase) {
         phrase = null;
         document.querySelector("#new-phrase").innerHTML =
-          '<div class="notice">Phrase hidden. Keep your saved copy private.</div>';
+          '<div class="notice">Recovery phrase hidden. Keep your saved copy private.</div>';
         if (!r.session) {
           toast("Sign in with your current password to continue.", "success");
           go("/login");
@@ -1043,8 +1084,10 @@ async function renderAccount() {
   });
   document.querySelector("#logout").onclick = async () => {
     if (!protectRecoveryPhrase()) return;
-    const button = document.querySelector("#logout");
-    button.disabled = true;
+    const unlock = lockControl(
+      document.querySelector("#logout"),
+      "Signing out…",
+    );
     try {
       await api.logout();
       session = null;
@@ -1052,7 +1095,7 @@ async function renderAccount() {
       go("/login");
     } catch (error) {
       toast(say(error));
-      button.disabled = false;
+      unlock();
     }
   };
 }
@@ -1076,16 +1119,60 @@ function readReviewQuestions() {
     };
   });
 }
-function syncQuestionChoices(question) {
+function syncQuestionChoices(question, limits) {
   const isChoice = question.querySelector("[name=qtype]").value !== "text";
   const choices = question.querySelector("[name=qoptions]");
   question.querySelector("[data-choices]").hidden = !isChoice;
-  const count = choices.value
+  const options = choices.value
     .split("\n")
-    .filter((option) => option.trim()).length;
-  choices.setCustomValidity(
-    isChoice && count < 2 ? "Add at least two choices, one per line." : "",
+    .map((option) => option.trim())
+    .filter(Boolean);
+  let message = "";
+  if (isChoice && options.length < 2)
+    message = "Add at least two choices, one per line.";
+  else if (isChoice && options.length > limits.max_choices)
+    message = `Use at most ${limits.max_choices} choices.`;
+  else if (
+    isChoice &&
+    options.some((option) => utf8Length(option) > limits.max_choice_label_bytes)
+  )
+    message = `Keep each choice within ${limits.max_choice_label_bytes} bytes. Letters outside basic English use up to 4 bytes each.`;
+  choices.setCustomValidity(message);
+}
+// maxlength counts UTF-16 units, which never exceed UTF-8 bytes, so it only
+// stops oversized pastes. The protocol limits are in bytes: report the real
+// size so the author knows how much to cut.
+function checkByteLimit(field) {
+  const max = Number(field.dataset.maxBytes);
+  const used = utf8Length(field.value);
+  field.setCustomValidity(
+    used > max
+      ? `${field.dataset.limitLabel} is ${used} bytes; the limit is ${max}. Letters outside basic English use up to 4 bytes each. Shorten the text.`
+      : "",
   );
+}
+function checkSchedule(form) {
+  const { opensAt, closesAt } = form.elements;
+  closesAt.setCustomValidity(
+    opensAt.value && closesAt.value && closesAt.value <= opensAt.value
+      ? "Closing time must be after opening time."
+      : "",
+  );
+}
+// Fields added later, such as new questions, are covered by the delegated
+// listener; fields already on the page are checked once here.
+function bindFormChecks(form) {
+  if (!form) return;
+  form.querySelectorAll("[data-max-bytes]").forEach(checkByteLimit);
+  form.addEventListener("input", (event) => {
+    if (event.target.matches("[data-max-bytes]")) checkByteLimit(event.target);
+  });
+  if (!form.elements.opensAt) return;
+  checkSchedule(form);
+  form.addEventListener("input", (event) => {
+    if (event.target.matches("[name=opensAt],[name=closesAt]"))
+      checkSchedule(form);
+  });
 }
 function bindQuestionControls(limits) {
   const list = document.querySelector("#questions");
@@ -1102,7 +1189,7 @@ function bindQuestionControls(limits) {
       question
         .querySelector("[data-remove]")
         .setAttribute("aria-label", `Remove question ${index + 1}`);
-      syncQuestionChoices(question);
+      syncQuestionChoices(question, limits);
     });
   };
   update();
@@ -1134,7 +1221,7 @@ function bindQuestionControls(limits) {
   for (const type of ["input", "change"])
     list.addEventListener(type, (event) => {
       if (event.target.matches("[name=qtype],[name=qoptions]"))
-        syncQuestionChoices(event.target.closest(".question"));
+        syncQuestionChoices(event.target.closest(".question"), limits);
     });
 }
 function reviewPreview(title, description, questions) {
@@ -1151,7 +1238,7 @@ async function renderReview(id, tab, isCurrent) {
     let createdReview = null;
     // Keep setup local until submission; navigation must not create a draft.
     frame(
-      `${head("Create a review", "")}<section class="card form-card"><form id="review-setup">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes })}${formError(true)}<div class="toolbar"><button class="button" type="submit">Create review</button></div></form></section>`,
+      `${head("Create a review", "")}<section class="card form-card"><form id="review-setup">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes })}${formError(true)}<div class="toolbar"><button class="button" type="submit" data-busy="Creating…">Create review</button></div></form></section>`,
       "Create review",
     );
     bind("#review-setup", async (fd) => {
@@ -1191,6 +1278,7 @@ async function renderReview(id, tab, isCurrent) {
       toast("Review created.", "success");
       go(`/review/${encodeURIComponent(createdReview.id)}/edit`);
     });
+    bindFormChecks(document.querySelector("#review-setup"));
     bindQuestionControls(limits);
     return;
   }
@@ -1205,7 +1293,7 @@ async function renderReview(id, tab, isCurrent) {
       return;
     }
     frame(
-      `${head("Encrypted review", "Review content is unavailable or cannot be decrypted.")}<div class="toolbar">${retryAction}${button("Back to reviews", "", "ghost")}</div>`,
+      `${head("Review", "")}${errorCard("This review is unavailable", "Its content could not be loaded or decrypted. Try again, or go back to your overview.", `<div class="toolbar">${retryButton()}${button("Back to overview", "", "ghost")}</div>`)}`,
       "Review",
     );
     return;
@@ -1254,7 +1342,7 @@ async function renderReview(id, tab, isCurrent) {
   const isOpen = status === "published" || status === "open";
   const showResults = tab === "results" && canReviewResponses;
   frame(
-    `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Revision " + review.revision : "Review workspace", `<div class="toolbar">${canManage ? (isDraft ? '<button class="button" id="publish">Publish review</button>' : isOpen ? '<button class="button secondary" id="close">Close review</button>' : "") : ""}</div>`)}${canManage && isDraft ? '<p class="member-help">Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.</p>' : ""}<nav class="tabs" aria-label="Review sections">${canManage ? `<a href="#/review/${encodeURIComponent(id)}/edit" ${showResults ? "" : 'class="active" aria-current="page"'}>${isDraft ? "Build" : "Questions"}</a>` : ""}${canReviewResponses ? `<a href="#/review/${encodeURIComponent(id)}/results" ${showResults ? 'class="active" aria-current="page"' : ""}>Responses</a>` : ""}</nav>${showResults ? `<div id="response-results" aria-live="polite" tabindex="-1">${renderResponseResults(responseResult, responseError, review)}</div>` : !canManage ? "" : isDraft ? `<section class="card form-card"><form id="edit-review">${reviewFields({ descriptionLimit: maxDescriptionBytes, maxQuestionLabelBytes, review })}${formError()}<div class="form-actions"><div class="toolbar"><button class="button" type="submit">Save draft</button><button class="button secondary" type="button" id="preview">Preview</button></div><p class="footnote">Changes are saved only when you select Save draft.</p></div></form></section><div id="preview-area"></div>` : `<p class="member-help">Questions cannot be changed after a review is published.</p>${reviewPreview(review.title, review.description, review.questions || [])}`}`,
+    `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Revision " + review.revision : "Review", `<div class="toolbar">${canManage ? (isDraft ? '<button class="button" id="publish">Publish review</button>' : isOpen ? '<button class="button secondary" id="close">Close review</button>' : "") : ""}</div>`)}${canManage && isDraft ? '<p class="member-help">Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.</p>' : ""}<nav class="tabs" aria-label="Review sections">${canManage ? `<a href="#/review/${encodeURIComponent(id)}/edit" ${showResults ? "" : 'class="active" aria-current="page"'}>Questions</a>` : ""}${canReviewResponses ? `<a href="#/review/${encodeURIComponent(id)}/results" ${showResults ? 'class="active" aria-current="page"' : ""}>Responses</a>` : ""}</nav>${showResults ? `<div id="response-results" aria-live="polite" tabindex="-1">${renderResponseResults(responseResult, responseError, review)}</div>` : !canManage ? "" : isDraft ? `<section class="card form-card"><form id="edit-review">${reviewFields({ descriptionLimit: maxDescriptionBytes, maxQuestionLabelBytes, review })}${formError()}<div class="form-actions"><div class="toolbar"><button class="button" type="submit" data-busy="Saving…">Save draft</button><button class="button secondary" type="button" id="preview">Preview</button></div><p class="footnote">Changes are saved only when you select Save draft.</p></div></form></section><div id="preview-area"></div>` : `<p class="member-help">Questions cannot be changed after a review is published.</p>${reviewPreview(review.title, review.description, review.questions || [])}`}`,
     "Review",
   );
   const draftValues = () => {
@@ -1267,9 +1355,7 @@ async function renderReview(id, tab, isCurrent) {
     .querySelector("#retry-responses")
     ?.addEventListener("click", () => renderReview(id, "results", isCurrent));
   const loadMoreResponses = async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    setButtonText(button, "Loading…");
+    const unlock = lockControl(event.currentTarget, "Loading…");
     try {
       const page = await api.listResponses({
         reviewId: id,
@@ -1290,8 +1376,7 @@ async function renderReview(id, tab, isCurrent) {
     } catch (e) {
       if (!isCurrent()) return;
       toast(say(e));
-      button.disabled = false;
-      setButtonText(button, "Load more responses");
+      unlock();
     }
   };
   document
@@ -1310,9 +1395,7 @@ async function renderReview(id, tab, isCurrent) {
         );
         return;
       }
-      const button = event.currentTarget;
-      button.disabled = true;
-      setButtonText(button, "Publishing…");
+      const unlock = lockControl(event.currentTarget, "Publishing…");
       try {
         await api.publishReview({
           reviewId: id,
@@ -1322,22 +1405,28 @@ async function renderReview(id, tab, isCurrent) {
         load();
       } catch (e) {
         toast(say(e));
-        button.disabled = false;
-        setButtonText(button, "Publish review");
+        unlock();
       }
     });
-  document.querySelector("#close")?.addEventListener("click", async () => {
-    if (confirm("Close this review to new responses?"))
-      try {
-        await api.closeReview({
-          reviewId: id,
-          expectedRevision: review.revision,
-        });
-        toast("Review closed.", "success");
-        load();
-      } catch (e) {
-        toast(say(e));
-      }
+  document.querySelector("#close")?.addEventListener("click", async (event) => {
+    if (
+      !confirm(
+        "Close this review? It will stop accepting new responses, and it cannot be reopened.",
+      )
+    )
+      return;
+    const unlock = lockControl(event.currentTarget, "Closing…");
+    try {
+      await api.closeReview({
+        reviewId: id,
+        expectedRevision: review.revision,
+      });
+      toast("Review closed.", "success");
+      load();
+    } catch (e) {
+      toast(say(e));
+      unlock();
+    }
   });
   bind("#edit-review", async (fd) => {
     const questions = readReviewQuestions();
@@ -1358,6 +1447,7 @@ async function renderReview(id, tab, isCurrent) {
     toast("Review draft saved.", "success");
     load();
   });
+  bindFormChecks(document.querySelector("#edit-review"));
   bindQuestionControls(limits);
   document.querySelector("#preview")?.addEventListener("click", () => {
     const data = new FormData(document.querySelector("#edit-review"));
@@ -1374,22 +1464,29 @@ function bindResponseExports(id, isCurrent) {
     ["json", "export-json"],
     ["csv", "export-csv"],
   ])
-    document.querySelector("#" + idbtn)?.addEventListener("click", async () => {
-      try {
-        const f = await api.exportResponses({ reviewId: id, format: fmt });
-        if (!isCurrent()) return;
-        downloadBlob(f.blob, f.filename);
-        toast(`${fmt.toUpperCase()} export download started.`, "success");
-      } catch (e) {
-        if (isCurrent()) toast(say(e));
-      }
-    });
+    document
+      .querySelector("#" + idbtn)
+      ?.addEventListener("click", async (event) => {
+        const unlock = lockControl(event.currentTarget, "Preparing…");
+        try {
+          const f = await api.exportResponses({ reviewId: id, format: fmt });
+          if (!isCurrent()) return;
+          downloadBlob(f.blob, f.filename);
+          toast(`${fmt.toUpperCase()} export download started.`, "success");
+        } catch (e) {
+          if (isCurrent()) toast(say(e));
+        } finally {
+          unlock();
+        }
+      });
 }
 function renderResponseResults(result, error, r) {
   if (error)
-    return `<section class="card empty"><strong>Could not load responses</strong><p>Try again shortly.</p><div class="empty-action"><button class="button secondary" id="retry-responses">Try again</button></div></section>`;
-  if (!result)
-    return `<section class="card form-card"><div class="skeleton-group" aria-label="Loading responses"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-block"></div><div class="skeleton skeleton-block"></div></div></section>`;
+    return errorCard(
+      "Could not load responses",
+      "Try again shortly.",
+      retryButton('id="retry-responses"'),
+    );
   const items = Array.isArray(result.items) ? result.items : [],
     questions = r.questions || [];
   if (!items.length)
@@ -1422,7 +1519,7 @@ function renderResponseResults(result, error, r) {
     )}</div>${result.next ? '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>' : ""}`;
 }
 function questionHTML(q = {}, maxLabelBytes) {
-  return `<div class="question"><div class="question-top"><strong data-question-number>Question</strong><button class="icon-btn danger-icon" type="button" data-remove aria-label="Remove question">${icon("trash-2")}</button></div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" value="${esc(q.text)}"></div><div class="inline"><div class="field"><label>Answer type</label><select name="qtype"><option value="text" ${q.type === "text" ? "selected" : ""}>Text</option><option value="single" ${q.type === "single" ? "selected" : ""}>Choose one</option><option value="multiple" ${q.type === "multiple" ? "selected" : ""}>Choose multiple</option></select></div><label class="check question-required"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field" data-choices${q.type === "single" || q.type === "multiple" ? "" : " hidden"}><label>Choices <span class="help">(one per line, at least two)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
+  return `<div class="question"><div class="question-top"><strong data-question-number>Question</strong><button class="icon-btn danger-icon" type="button" data-remove aria-label="Remove question">${icon("trash-2")}</button></div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" data-max-bytes="${maxLabelBytes}" data-limit-label="Question text" value="${esc(q.text)}"></div><div class="inline"><div class="field"><label>Answer type</label><select name="qtype"><option value="text" ${q.type === "text" ? "selected" : ""}>Text</option><option value="single" ${q.type === "single" ? "selected" : ""}>Choose one</option><option value="multiple" ${q.type === "multiple" ? "selected" : ""}>Choose multiple</option></select></div><label class="check question-required"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field" data-choices${q.type === "single" || q.type === "multiple" ? "" : " hidden"}><label>Choices <span class="help">(one per line, at least two)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
 }
 function dt(v) {
   if (!v) return "";
@@ -1440,7 +1537,7 @@ async function renderRespond(id, isCurrent) {
   } catch (e) {
     if (!isCurrent()) return;
     frame(
-      `${head("This review is unavailable", "We couldn’t load this review. Try again shortly.")}${retryAction}`,
+      `${head("Respond", "")}${errorCard("This review is unavailable", "We couldn’t load this review. Try again shortly.")}`,
       "Respond",
     );
     toast(say(e));
@@ -1449,19 +1546,19 @@ async function renderRespond(id, isCurrent) {
   if (!isCurrent()) return;
   if (r.contentState === "locked" || !Array.isArray(r.questions)) {
     frame(
-      emptyCard(
-        "This invitation could not be read",
-        "This review’s content is locked or could not be verified for this membership.",
-        '<a class="button" href="#/">Go to overview</a>',
+      `${head("Respond", "")}${emptyCard(
+        "This review could not be opened",
+        "Its content is locked or could not be verified for your membership.",
+        button("Back to overview", ""),
         "triangle-alert",
-      ),
+      )}`,
       "Respond",
     );
     return;
   }
   const questions = r.questions || [];
   frame(
-    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. Availability follows review status and limits.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</legend><div class="answer-options">${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`).join("") + (q.required && q.type === "multiple" ? `<p class="form-error" id="q-error-${i}" role="alert"></p>` : "")}</div></fieldset>`).join("")}${formError()}<div class="form-actions"><button class="button" type="submit">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`,
+    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. You can respond only while the review is open and within its response limit.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</legend><div class="answer-options">${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`).join("") + (q.required && q.type === "multiple" ? `<p class="form-error" id="q-error-${i}" role="alert"></p>` : "")}</div></fieldset>`).join("")}${formError()}<div class="form-actions"><button class="button" type="submit" data-busy="Sending…">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`,
     "Respond",
   );
   const reportGroupValidity = (name) => {
@@ -1514,9 +1611,9 @@ async function renderRespond(id, isCurrent) {
     const box = document.querySelector("#receipt");
     if (result.status === "pending") {
       const pendingId = result.pendingId || p.pendingId;
-      box.innerHTML = `<div class="alert"><p>Your response is still processing. You can return to this signed-in browser later and check its status.</p><p><button type="button" class="button secondary" id="retry">Check status</button> <span id="pending-state" role="status"></span></p></div>`;
+      box.innerHTML = `<div class="alert pending-alert"><p>Your response is still processing. You can return to this signed-in browser later and check its status.</p><p><button type="button" class="button secondary" id="retry">Check status</button> <span id="pending-state" role="status"></span></p></div>`;
       renderButtonIcons(box);
-      document.querySelector("#respond").classList.add("hidden");
+      document.querySelector("#respond").hidden = true;
       document.querySelector("#retry").onclick = async () => {
         const btn = document.querySelector("#retry"),
           state = document.querySelector("#pending-state");
@@ -1542,7 +1639,7 @@ async function renderRespond(id, isCurrent) {
         }
       };
     } else {
-      document.querySelector("#respond").classList.add("hidden");
+      document.querySelector("#respond").hidden = true;
       box.innerHTML = receiptHTML(result.receipt);
       renderButtonIcons(box);
       document.querySelector("#receipt-heading")?.focus();

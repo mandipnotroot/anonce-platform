@@ -44,7 +44,7 @@ const mockModule = `
 let active = sessionStorage.getItem("mock-session") ? JSON.parse(sessionStorage.getItem("mock-session")) : null;
 const setActive=value=>{active=value;if(value)sessionStorage.setItem("mock-session",JSON.stringify(value));else sessionStorage.removeItem("mock-session")};
 let mockRole = "owner";
-let reviewHold=null,reviewResolve=null,pendingHold=null,pendingResolve=null,reviewStarted=0,pendingStarted=0;
+let reviewHold=null,reviewResolve=null,pendingHold=null,pendingResolve=null,reviewStarted=0,pendingStarted=0,reviewFinished=0,pendingFinished=0;
 let failPending=false;
 let failReviews=false;
 let mockLimits={max_questions:500,max_description_bytes:65536,max_question_label_bytes:2000};
@@ -52,8 +52,8 @@ export const reviewCreates=[];
 export const reviewUpdates=[];
 let failNextReviewUpdate=false;
 export const failNextUpdate=()=>failNextReviewUpdate=true;
-export const holdOverview=()=>{reviewHold=new Promise(resolve=>reviewResolve=resolve);pendingHold=new Promise(resolve=>pendingResolve=resolve);reviewStarted=0;pendingStarted=0};
-export const overviewCalls=()=>({reviewStarted,pendingStarted});
+export const holdOverview=()=>{reviewHold=new Promise(resolve=>reviewResolve=resolve);pendingHold=new Promise(resolve=>pendingResolve=resolve);reviewStarted=0;pendingStarted=0;reviewFinished=0;pendingFinished=0};
+export const overviewCalls=()=>({reviewStarted,pendingStarted,reviewFinished,pendingFinished});
 export const failPendingResponses=value=>failPending=value;
 export const failReviewRequests=value=>failReviews=value;
 export const releaseOverview=()=>{reviewResolve?.({items:[{id:"delayed-review",title:"Delayed review",status:"published",is_creator:true,contentState:"ok"}],next:null});pendingResolve?.({items:[]});reviewHold=null;pendingHold=null;reviewResolve=null;pendingResolve=null};
@@ -62,6 +62,7 @@ export const memberCalls=[];
 const organizationRole=id=>id==="respondent-org"?"respondent":id==="reviewer-org"?"reviewer":mockRole;
 const phrase = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"];
 export const getSourceURL=()=>"https://example.invalid/source";
+export const MAX_TITLE_BYTES=300;
 export const getLimits=()=>mockLimits;
 export const setMockLimits=limits=>mockLimits={...mockLimits,...limits};
 export const getSession=async()=>active;
@@ -73,13 +74,13 @@ export const recover=async({email})=>{setActive({account_id:"acct",email,scope:"
 export const rotateRecovery=async()=>({recoveryWords:phrase,session:active});
 export const setMockRole=role=>mockRole=role;
 export const listOrganizations=async()=>({items:[{id:"org",name:"Demo workspace",role:mockRole,status:"approved"},{id:"other",name:"Other workspace",role:mockRole,status:"approved"},{id:"respondent-org",name:"Respondent workspace",role:"respondent",status:"approved"},{id:"reviewer-org",name:"Reviewer workspace",role:"reviewer",status:"approved"},{id:"pending-org",name:"Pending workspace",role:"owner",status:"pending"},{id:"revoked-org",name:"Revoked workspace",role:"owner",status:"revoked"}]});
-export const listMembers=async({orgId})=>{memberCalls.push(orgId);if(!["owner","admin"].includes(organizationRole(orgId)))throw new Error("Forbidden");return {items:[{id:"owner",email:"owner@example.net",role:"owner",status:"approved"},{id:"admin",email:"admin@example.net",role:"admin",status:"approved"},{id:"reviewer",email:"reviewer@example.net",role:"reviewer",status:"approved"},{id:"respondent",email:"respondent@example.net",role:"respondent",status:"approved"},{id:"pending",email:"pending@example.net",role:"respondent",status:"pending"},{id:"revoked",email:"revoked@example.net",role:"reviewer",status:"revoked"}]};};
+export const listMembers=async({orgId})=>{memberCalls.push(orgId);if(!["owner","admin"].includes(organizationRole(orgId)))throw new Error("Forbidden");return {items:[{id:"owner",email:"owner@example.net",role:"owner",status:"approved"},{id:"admin",email:"administrator.with.a.deliberately.long.address@subdomain.example.organization.example",role:"admin",status:"approved"},{id:"reviewer",email:"reviewer@example.net",role:"reviewer",status:"approved"},{id:"respondent",email:"respondent@example.net",role:"respondent",status:"approved"},{id:"pending",email:"pending@example.net",role:"respondent",status:"pending"},{id:"revoked",email:"revoked@example.net",role:"reviewer",status:"revoked"}]};};
 export const addMember=async({email,role})=>addedMembers.push({email,role});
 export const approveMember=async()=>{};
 export const revokeMember=async()=>{};
 export const changeMemberRole=async()=>{};
-export const listReviews=async()=>{reviewStarted++;if(failReviews)throw new Error("Reviews unavailable");return reviewHold?await reviewHold:{items:[],next:null}};
-export const listPendingResponses=async()=>{pendingStarted++;if(failPending)throw new Error("Pending responses unavailable");return pendingHold?await pendingHold:{items:[]}};
+export const listReviews=async()=>{reviewStarted++;if(failReviews)throw new Error("Reviews unavailable");if(!reviewHold)return {items:[],next:null};const value=await reviewHold;reviewFinished++;return value};
+export const listPendingResponses=async()=>{pendingStarted++;if(failPending)throw new Error("Pending responses unavailable");if(!pendingHold)return {items:[]};const value=await pendingHold;pendingFinished++;return value};
 export const createReview=async(input)=>{reviewCreates.push(input);return {id:"created-review",org_id:"org",title:"Draft review",status:"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[]}};
 export const updateReview=async(input)=>{reviewUpdates.push(input);if(failNextReviewUpdate){failNextReviewUpdate=false;throw new Error("Temporary save failure")}return {}};
 export const publishReview=async()=>({});
@@ -92,7 +93,10 @@ export const listResponses=async()=>({items:[{id:"r1",acceptedAt:"2026-01-01T00:
 
 async function verifyRecoveryTools(page, expected) {
   await page.getByRole("button", { name: "Copy phrase" }).click();
-  await page.locator("#toast-region").getByText("Phrase copied.").waitFor();
+  await page
+    .locator("#toast-region")
+    .getByText("Recovery phrase copied.")
+    .waitFor();
   const originalViewport = page.viewportSize();
   for (const width of [1365, 390]) {
     await page.setViewportSize({ width, height: width > 640 ? 900 : 844 });
@@ -114,12 +118,12 @@ async function verifyRecoveryTools(page, expected) {
   await page.setViewportSize(originalViewport);
   await page
     .locator("#toast-region .toast")
-    .filter({ hasText: "Phrase copied." })
+    .filter({ hasText: "Recovery phrase copied." })
     .getByRole("button", { name: "Dismiss notification" })
     .click();
   await page
     .locator("#toast-region")
-    .getByText("Phrase copied.")
+    .getByText("Recovery phrase copied.")
     .waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
@@ -197,6 +201,23 @@ async function verifyResponsiveControls(page, name, viewport, colorScheme) {
         }
       }
     }
+    // A select must be wide enough for its longest option, or the chosen role
+    // is cut off (for example "Reviewer" shown as "Review").
+    const ruler = document.createElement("canvas").getContext("2d");
+    for (const select of document.querySelectorAll("select")) {
+      if (!visible(select)) continue;
+      const style = getComputedStyle(select);
+      ruler.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const widest = Math.max(
+        ...[...select.options].map(
+          (option) => ruler.measureText(option.text).width,
+        ),
+      );
+      const needed =
+        widest + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      if (select.getBoundingClientRect().width < needed)
+        failures.push(`${describe(select)} select clips its longest option`);
+    }
     return failures;
   });
   assert.deepEqual(
@@ -219,6 +240,34 @@ try {
   page.on("request", (request) =>
     requestPayloads.push(`${request.url()} ${request.postData() || ""}`),
   );
+  // Computed colors and sizes are only final once every finite animation and
+  // transition has ended; reading them earlier sees mid-transition values.
+  const settle = (capturePage) =>
+    capturePage.evaluate(async () => {
+      for (;;) {
+        // A frame lets pending style changes start their transitions.
+        await new Promise(requestAnimationFrame);
+        const running = document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation.playState !== "finished" &&
+              animation.effect?.getComputedTiming().iterations !== Infinity,
+          );
+        if (!running.length) return;
+        await Promise.allSettled(
+          running.map((animation) => animation.finished),
+        );
+      }
+    });
+  // Waits until the held overview requests have delivered their responses.
+  // Rendering after a response needs no further I/O, so a stale render would
+  // already have happened by the next poll; the caller then asserts it did not.
+  const overviewResponsesDelivered = (waitingPage) =>
+    waitingPage.waitForFunction(async () => {
+      const calls = (await import("/app.js")).overviewCalls();
+      return calls.reviewFinished === 1 && calls.pendingFinished === 1;
+    });
   const captures = async (name, capturePage = page) => {
     await capturePage
       .locator("#toast-region button")
@@ -234,7 +283,7 @@ try {
       await capturePage.mouse.move(0, 0);
       for (const colorScheme of ["light", "dark"]) {
         await capturePage.emulateMedia({ colorScheme });
-        await capturePage.waitForTimeout(200);
+        await settle(capturePage);
         await capturePage.evaluate(() => window.scrollTo(0, 0));
         await verifyResponsiveControls(
           capturePage,
@@ -602,7 +651,7 @@ try {
     return calls.reviewStarted === 1 && calls.pendingStarted === 1;
   });
   assert.equal(
-    await page.locator(".overview-loading[aria-busy=true]").count(),
+    await page.locator(".loading-card[aria-busy=true]").count(),
     1,
     "overview loading feedback appears before requests finish",
   );
@@ -632,7 +681,7 @@ try {
     "account password guidance is missing",
   );
   await page.evaluate(async () => (await import("/app.js")).releaseOverview());
-  await page.waitForTimeout(30);
+  await overviewResponsesDelivered(page);
   assert.equal(
     await page.getByText("Delayed review", { exact: true }).count(),
     0,
@@ -666,7 +715,7 @@ try {
     .getByText("We couldn’t load reviews. Try again shortly.")
     .waitFor();
   assert.equal(
-    await page.locator(".overview-loading[aria-busy=true]").count(),
+    await page.locator(".loading-card[aria-busy=true]").count(),
     0,
     "review failure clears loading feedback",
   );
@@ -698,7 +747,7 @@ try {
   });
   await page.getByRole("heading", { name: "Welcome back" }).waitFor();
   await page.evaluate(async () => (await import("/app.js")).releaseOverview());
-  await page.waitForTimeout(30);
+  await overviewResponsesDelivered(page);
   assert.equal(
     await page.getByText("Delayed review", { exact: true }).count(),
     0,
@@ -987,7 +1036,10 @@ try {
     .locator("#toast-region")
     .getByText("Membership revoked.")
     .waitFor();
-  assert.equal(revokePrompt, "Revoke this membership?");
+  assert.equal(
+    revokePrompt,
+    "Revoke reviewer@example.net? They lose access to this organization’s reviews but keep anything they already received.",
+  );
 
   await page.evaluate(() => {
     location.hash = "#/review/review/results";
@@ -1084,7 +1136,11 @@ try {
     "65536",
   );
   assert.equal(await page.locator("#questions .question").count(), 0);
-  await page.locator('textarea[name="description"]').fill("d".repeat(65536));
+  // Ordinary words fill in milliseconds; one 65536-character word takes the
+  // browser over a second to lay out, which says nothing about the limit.
+  await page
+    .locator('textarea[name="description"]')
+    .fill("word ".repeat(13108).slice(0, 65536));
   assert.equal(
     await page
       .locator('textarea[name="description"]')
@@ -1093,7 +1149,23 @@ try {
     65536,
   );
   await page.locator('textarea[name="description"]').fill("");
+  // The limit is in bytes: 101 Nepali letters are 303 bytes but only 101
+  // UTF-16 units, so maxlength alone would accept them.
+  await page.getByLabel("Title").fill("अ".repeat(101));
+  assert.match(
+    await page.getByLabel("Title").evaluate((input) => input.validationMessage),
+    /Title is 303 bytes; the limit is 300/,
+  );
   await page.getByLabel("Title").fill("New journey review");
+  assert.equal(
+    await page.getByLabel("Title").evaluate((input) => input.validity.valid),
+    true,
+  );
+  assert.equal(
+    await page.locator('[name="maxResponses"]').getAttribute("max"),
+    "100",
+    "responses per member stops at the protocol limit",
+  );
   await page.getByRole("button", { name: "Add question" }).click();
   assert.equal(await page.locator("#questions .question").count(), 1);
   assert.equal(
@@ -1143,6 +1215,14 @@ try {
   );
   await page.locator('[name="qtext"]').last().fill("Anything else?");
   await page.locator('[name="maxResponses"]').fill("3");
+  await page.locator('[name="opensAt"]').fill("2026-12-15T17:00");
+  await page.locator('[name="closesAt"]').fill("2026-12-01T09:00");
+  assert.equal(
+    await page
+      .locator('[name="closesAt"]')
+      .evaluate((input) => input.validationMessage),
+    "Closing time must be after opening time.",
+  );
   await page.locator('[name="opensAt"]').fill("2026-12-01T09:00");
   await page.locator('[name="closesAt"]').fill("2026-12-15T17:00");
   await page
@@ -1280,6 +1360,25 @@ try {
     headingBeforeSkip,
     "skip navigation replaced current page",
   );
+  for (const width of [1365, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator(".skip-link").focus();
+    assert.equal(
+      await page.evaluate(() => {
+        const link = document.querySelector(".skip-link");
+        const box = link.getBoundingClientRect();
+        return (
+          document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          ) === link
+        );
+      }),
+      true,
+      `focused skip link is hidden behind other content at ${width}px`,
+    );
+  }
 
   for (const viewport of [
     { width: 1365, height: 900 },
@@ -1427,7 +1526,7 @@ try {
     .last()
     .fill("current password");
   await recoveryPage
-    .getByRole("button", { name: "Rotate recovery phrase" })
+    .getByRole("button", { name: "Replace recovery phrase" })
     .click();
   await recoveryPage.getByRole("button", { name: "Copy phrase" }).waitFor();
   assert.ok(
@@ -1438,7 +1537,7 @@ try {
   );
   await verifyRecoveryTools(recoveryPage, expectedPhrase);
   const rotateButton = recoveryPage.getByRole("button", {
-    name: "Rotate recovery phrase",
+    name: "Replace recovery phrase",
   });
   await rotateButton.click();
   await recoveryPage.locator("#new-phrase .word").first().waitFor();

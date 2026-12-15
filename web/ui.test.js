@@ -24,6 +24,19 @@ const buttonSource = source.slice(
   source.indexOf("function frame("),
 );
 
+// A minimal stand-in for a button that keeps its icon across label changes.
+function fakeButton(text, iconName) {
+  return {
+    disabled: false,
+    isConnected: true,
+    dataset: iconName ? { icon: iconName } : {},
+    textContent: text,
+    querySelector: () => null,
+    insertAdjacentHTML() {},
+    prepend() {},
+  };
+}
+
 test("button icons are explicit and label changes never infer a fallback", () => {
   assert.doesNotMatch(
     source,
@@ -175,7 +188,9 @@ test("copy writes exact recovery phrase and confirms success", async () => {
   });
   await h.nodes.get("#test-copy").onclick();
   assert.equal(copied, "alpha bravo charlie");
-  assert.deepEqual(h.notices, [{ message: "Phrase copied.", type: "success" }]);
+  assert.deepEqual(h.notices, [
+    { message: "Recovery phrase copied.", type: "success" },
+  ]);
 });
 
 test("clipboard rejection and missing clipboard show safe failure feedback", async () => {
@@ -695,7 +710,7 @@ test("response pagination and exports ignore stale success and failure", async (
   async function runPagination(outcome, active) {
     let content = "",
       notice = "";
-    const button = { disabled: false },
+    const button = fakeButton("Load more responses"),
       panel = {
         set innerHTML(value) {
           content = value;
@@ -705,6 +720,8 @@ test("response pagination and exports ignore stale success and failure", async (
         },
       };
     const context = {
+      root: {},
+      icon: () => "",
       api: { listResponses: () => outcome.promise },
       responseResult: { items: [], next: "cursor" },
       review: {},
@@ -713,14 +730,13 @@ test("response pagination and exports ignore stale success and failure", async (
       document: { querySelector: () => panel },
       renderResponseResults: () => "private response results",
       bindResponseExports() {},
-      setButtonText() {},
       toast: (message) => {
         notice = message;
       },
       say: String,
     };
     const loadMore = vm.runInNewContext(
-      `${paginationSource}\nloadMoreResponses`,
+      `${buttonSource}\n${paginationSource}\nloadMoreResponses`,
       context,
     );
     const request = loadMore({ currentTarget: button });
@@ -746,8 +762,25 @@ test("response pagination and exports ignore stale success and failure", async (
     await result.request;
     assert.equal(result.content, "");
     assert.equal(result.notice, "");
-    assert.equal(result.button.disabled, true);
+    assert.equal(
+      result.button.disabled,
+      true,
+      "a replaced page leaves its control alone",
+    );
   }
+  const failedPage = deferred();
+  const failure = await runPagination(failedPage, { value: true });
+  assert.equal(failure.button.disabled, true);
+  assert.equal(failure.button.textContent, "Loading…");
+  failedPage.reject(new Error("page failed"));
+  await failure.request;
+  assert.equal(failure.notice, "Error: page failed");
+  assert.equal(
+    failure.button.disabled,
+    false,
+    "a failure restores the control",
+  );
+  assert.equal(failure.button.textContent, "Load more responses");
   const freshPage = await runPagination(
     { promise: Promise.resolve({ items: [], next: null }) },
     { value: true },
@@ -766,11 +799,14 @@ test("response pagination and exports ignore stale success and failure", async (
     let click,
       downloads = 0,
       notices = 0;
+    const button = fakeButton("Export CSV", "download");
     const revoked = [];
     const scheduled = [];
     let appendedAnchors = 0;
     let removedAnchors = 0;
     const context = {
+      root: {},
+      icon: () => "",
       api: { exportResponses: () => outcome.promise },
       document: {
         body: {
@@ -812,12 +848,13 @@ test("response pagination and exports ignore stale success and failure", async (
       say: String,
     };
     vm.runInNewContext(
-      `${downloadSource}\n${exportSource}\nbindResponseExports`,
+      `${downloadSource}\n${buttonSource}\n${exportSource}\nbindResponseExports`,
       context,
     )("review", context.isCurrent);
-    const request = click();
+    const request = click({ currentTarget: button });
     return {
       request,
+      button,
       revoked,
       scheduled,
       get appendedAnchors() {
@@ -838,6 +875,8 @@ test("response pagination and exports ignore stale success and failure", async (
     const wait = deferred(),
       active = { value: true };
     const result = await runExport(wait, active);
+    assert.equal(result.button.disabled, true, "export is busy while pending");
+    assert.equal(result.button.textContent, "Preparing…");
     active.value = false;
     rejected
       ? wait.reject(new Error("stale export"))
@@ -845,12 +884,15 @@ test("response pagination and exports ignore stale success and failure", async (
     await result.request;
     assert.equal(result.downloads, 0);
     assert.equal(result.notices, 0);
+    assert.equal(result.button.disabled, false, "export is restored");
+    assert.equal(result.button.textContent, "Export CSV");
   }
   const freshExport = await runExport(
     { promise: Promise.resolve({ blob: {}, filename: "responses.csv" }) },
     { value: true },
   );
   await freshExport.request;
+  assert.equal(freshExport.button.disabled, false);
   assert.equal(freshExport.downloads, 1);
   assert.equal(freshExport.notices, 1);
   assert.equal(freshExport.appendedAnchors, 1);
@@ -1114,7 +1156,8 @@ test("workspace navigation keeps complete accessible names and responsive app na
     styles,
     /\.nav a\.active\s*\{\s*background:\s*var\(--tint\);\s*color:\s*var\(--blue\);?\s*\}/,
   );
-  assert.match(source, /aria-label="Current workspace:/);
+  assert.match(source, /aria-label="Current organization:/);
+  assert.match(source, /<nav class="nav" aria-label="Main">/);
   assert.match(styles, /\.site-header\s*\{\s*position:\s*sticky;\s*top:\s*0/);
   assert.match(styles, /inset: auto 0 0/);
   assert.match(styles, /env\(safe-area-inset-bottom\)/);
@@ -1136,10 +1179,9 @@ test("shared spacing tokens drive cards, forms, fields, and responsive layouts",
   }
   assert.match(styles, /\.card \{\s*padding:\s*var\(--space-6\)/);
   assert.match(styles, /\.field\s*\{[^}]*gap:\s*var\(--space-2\)/);
-  assert.match(styles, /\.card\s*\{\s*padding:\s*var\(--space-5\)/);
   assert.match(
     styles,
-    /\.form-card\s*,\s*\.auth-card\s*\{\s*padding:\s*var\(--space-5\)/,
+    /\.card\s*,\s*\.form-card\s*,\s*\.auth-card\s*\{\s*padding:\s*var\(--space-5\)/,
   );
   assert.match(styles, /--radius-control:\s*10px/);
   assert.match(styles, /--radius-card:\s*16px/);
@@ -1175,7 +1217,7 @@ test("browser theme metadata follows light and dark system preference", () => {
 test("successful mutations report success without duplicating password inline feedback", () => {
   for (const message of [
     "Organization created.",
-    "Invitation created.",
+    "Invite link created.",
     "Member approved.",
     "Membership revoked.",
     "Password updated.",
@@ -1196,7 +1238,7 @@ test("successful mutations report success without duplicating password inline fe
   );
   assert.match(
     source,
-    /catch \(error\) \{\s*toast\(say\(error\)\);\s*button\.disabled = false;/,
+    /catch \(error\) \{\s*toast\(say\(error\)\);\s*unlock\(\);/,
   );
   assert.match(
     source,
@@ -1220,7 +1262,7 @@ test("security copy stays concise and keeps network-correlation limit", () => {
 
 test("shared responsive rules live with components rather than appended overrides", () => {
   assert.match(styles, /\.card \{\s*padding: var\(--space-6\)/);
-  assert.match(styles, /\.simple-table\s*\{\s*min-width:\s*620px;?\s*\}/);
+  assert.match(styles, /\.simple-table\s*\{[^}]*min-width:\s*620px;/);
   assert.match(styles, /\.review-row \{[^}]*flex-wrap: wrap/);
   assert.match(
     styles,
@@ -1233,12 +1275,15 @@ test("organization rows group role and status while preserving Open action targe
     source,
     /class="review-row org-row\$\{[\s\S]*?class="review-info org-info"[\s\S]*?class="org-meta"[\s\S]*?class="org-role"[\s\S]*?\$\{statusBadge\(o\.status \|\| "active"\)\}[\s\S]*?class="button secondary org-open" data-org="\$\{esc\(o\.id\)\}"/,
   );
-  assert.match(styles, /\.org-row \.org-info strong \{[^}]*font-size: 15px/);
+  assert.match(
+    styles,
+    /\.org-row \.org-info strong \{[^}]*font-size: var\(--text-body\)/,
+  );
   assert.match(
     styles,
     /\.org-row \+ \.org-row \{[^}]*border-top: 1px solid var\(--line\)/,
   );
-  assert.match(styles, /\.org-open \{[^}]*min-height: 44px/);
+  assert.match(styles, /\.org-open \{[^}]*min-height: var\(--target-size\)/);
   assert.match(
     styles,
     /\.org-row\s*>\s*\.org-open\s*\{\s*grid-column:\s*1 \/ -1;\s*width:\s*100%;\s*margin-inline-start:\s*0;\s*\}/,
@@ -1304,6 +1349,7 @@ test("review setup renderers share fields and preserve create/edit values safely
         return `<q>${question.text}</q>`;
       },
       dt: (value) => (value ? `date:${value}` : ""),
+      api: { MAX_TITLE_BYTES: 300 },
     },
   );
   const create = renderers.reviewFields({
@@ -1312,6 +1358,19 @@ test("review setup renderers share fields and preserve create/edit values safely
   });
   assert.match(create, /placeholder="What would you like to learn\?"/);
   assert.match(create, /name="maxResponses"[^>]*value="1"/);
+  // The title and description limits are bytes; maxlength alone counts
+  // UTF-16 units, so each field also declares its byte limit for validation.
+  assert.match(
+    create,
+    /name="title" required maxlength="300" data-max-bytes="300"/,
+  );
+  assert.match(
+    create,
+    /name="description" data-max-bytes="1200"[^>]*maxlength="1200"/,
+  );
+  assert.match(create, /name="maxResponses" type="number" min="1" max="100"/);
+  assert.match(create, /Leave blank to open when published/);
+  assert.match(create, /Leave blank to stay open until you close it/);
   assert.match(create, /id="questions"><\/div>/);
   const edit = renderers.reviewFields({
     descriptionLimit: 1200,
@@ -1416,7 +1475,7 @@ test("review response controls remain creator-only for reviewer memberships", ()
   assert.doesNotMatch(source, /Not authorized/);
   const helpers = source.slice(
     source.indexOf("const isApprovedOrganization"),
-    source.indexOf("const isWorkspaceRouteAllowed"),
+    source.indexOf("const isRouteAllowedForScope"),
   );
   const canManage = vm.runInNewContext(`${helpers}; canManageMemberships`);
   assert.equal(canManage({ role: "reviewer", status: "approved" }), false);
@@ -1425,11 +1484,11 @@ test("review response controls remain creator-only for reviewer memberships", ()
 
 test("stale route loads cannot render, and recovery scope routes back to account", () => {
   const helpers = source.slice(
-    source.indexOf("const isWorkspaceRouteAllowed"),
+    source.indexOf("const isRouteAllowedForScope"),
     source.indexOf("const esc ="),
   );
   const current = vm.runInNewContext(
-    `${helpers}; ({ isCurrentLoad, isWorkspaceRouteAllowed, isPermissionError })`,
+    `${helpers}; ({ isCurrentLoad, isRouteAllowedForScope, isPermissionError })`,
   );
   assert.equal(
     current.isCurrentLoad({
@@ -1461,19 +1520,19 @@ test("stale route loads cannot render, and recovery scope routes back to account
     false,
   );
   assert.equal(
-    current.isWorkspaceRouteAllowed({ scope: "recovery" }, "orgs"),
+    current.isRouteAllowedForScope({ scope: "recovery" }, "orgs"),
     false,
   );
   assert.equal(
-    current.isWorkspaceRouteAllowed({ scope: "recovery" }, "review"),
+    current.isRouteAllowedForScope({ scope: "recovery" }, "review"),
     false,
   );
   assert.equal(
-    current.isWorkspaceRouteAllowed({ scope: "recovery" }, "respond"),
+    current.isRouteAllowedForScope({ scope: "recovery" }, "respond"),
     false,
   );
   assert.equal(
-    current.isWorkspaceRouteAllowed({ scope: "recovery" }, "account"),
+    current.isRouteAllowedForScope({ scope: "recovery" }, "account"),
     true,
   );
   assert.equal(current.isPermissionError({ status: 403 }), true);
@@ -1493,6 +1552,8 @@ test("JSON and CSV exports confirm that browser download started", async () => {
         return { blob: { format }, filename: `responses.${format}` };
       },
     },
+    root: {},
+    icon: () => "",
     document: {
       body: {
         appendChild(node) {
@@ -1541,11 +1602,17 @@ test("JSON and CSV exports confirm that browser download started", async () => {
     source.indexOf("function renderResponseResults("),
   );
   vm.runInNewContext(
-    `${downloadSource}\n${exportsSource}\nbindResponseExports("review-1", isCurrent);`,
+    `${downloadSource}\n${buttonSource}\n${exportsSource}\nbindResponseExports("review-1", isCurrent);`,
     context,
   );
-  await handlers.get("#export-json")();
-  await handlers.get("#export-csv")();
+  const jsonButton = fakeButton("Export JSON", "download");
+  const csvButton = fakeButton("Export CSV", "download");
+  await handlers.get("#export-json")({ currentTarget: jsonButton });
+  await handlers.get("#export-csv")({ currentTarget: csvButton });
+  assert.equal(jsonButton.disabled, false, "buttons are restored after export");
+  assert.equal(csvButton.disabled, false);
+  assert.equal(jsonButton.textContent, "Export JSON");
+  assert.equal(csvButton.textContent, "Export CSV");
   assert.deepEqual(clicks, ["responses.json", "responses.csv"]);
   assert.deepEqual(revoked, []);
   assert.deepEqual(
@@ -1601,13 +1668,15 @@ for (const [label, item, expected] of [
 }
 
 test("logout reports success or failure and restores button after failure", async () => {
-  const button = { disabled: false };
+  const button = fakeButton("Sign out");
   const notices = [];
   const navigations = [];
   let logoutFails = false;
   let phraseGuardAllows = true;
   let logoutCalls = 0;
   const context = {
+    root: {},
+    icon: () => "",
     api: {
       async logout() {
         logoutCalls++;
@@ -1629,15 +1698,22 @@ test("logout reports success or failure and restores button after failure", asyn
     /document\.querySelector\("#logout"\)\.onclick = async \(\) => \{([\s\S]*?)\n  \};/,
   );
   assert.ok(handler, "logout handler must remain testable");
-  const logout = vm.runInNewContext(`(async () => {${handler[1]}\n})`, context);
+  const logout = vm.runInNewContext(
+    `${buttonSource}\n(async () => {${handler[1]}\n})`,
+    context,
+  );
   phraseGuardAllows = false;
   await logout();
   assert.equal(logoutCalls, 0);
   assert.equal(button.disabled, false);
   phraseGuardAllows = true;
   logoutFails = true;
-  await logout();
+  const pending = logout();
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "Signing out…");
+  await pending;
   assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "Sign out");
   assert.deepEqual(notices[0], { message: "Logout failed.", type: "error" });
   assert.equal(context.session.account_id, "acct");
   assert.deepEqual(navigations, []);
@@ -1648,4 +1724,137 @@ test("logout reports success or failure and restores button after failure", asyn
   assert.equal(context.session, null);
   assert.deepEqual(navigations, ["/login"]);
   assert.deepEqual(notices[1], { message: "Signed out.", type: "success" });
+});
+
+test("busy controls stay disabled until restored and ignore a replaced page", () => {
+  const { lockControl } = vm.runInNewContext(
+    `${buttonSource}\n({ lockControl })`,
+    { root: {}, icon: () => "" },
+  );
+  const button = fakeButton("Close review", "ban");
+  const unlock = lockControl(button, "Closing…");
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "Closing…");
+  unlock();
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "Close review");
+  const iconOnly = fakeButton("");
+  const restoreIcon = lockControl(iconOnly);
+  assert.equal(iconOnly.disabled, true);
+  restoreIcon();
+  assert.equal(iconOnly.disabled, false);
+  const replaced = fakeButton("Publish review");
+  const restoreReplaced = lockControl(replaced, "Publishing…");
+  replaced.isConnected = false;
+  restoreReplaced();
+  assert.equal(replaced.disabled, true, "a detached control is left alone");
+});
+
+test("loading, error, and figure cards share one structure", () => {
+  const retrySource = source.slice(
+    source.indexOf("function retryButton("),
+    source.indexOf("function head("),
+  );
+  const cardSource = source.slice(
+    source.indexOf("function emptyCard("),
+    source.indexOf("function formError("),
+  );
+  const statSource = source.slice(
+    source.indexOf("function statCard("),
+    source.indexOf("function isReviewOwner("),
+  );
+  const cards = vm.runInNewContext(
+    `${buttonSource}\n${retrySource}\n${cardSource}\n${statSource}\n({ errorCard, loadingCard, statCard, retryButton })`,
+    {
+      root: {},
+      esc: (value) => String(value).replace(/</g, "&lt;"),
+    },
+  );
+  const failed = cards.errorCard("Reviews unavailable", "Try again shortly.");
+  assert.match(failed, /triangle-alert/);
+  assert.match(failed, /<button[^>]*data-retry[^>]*data-icon="rotate-cw"/);
+  assert.match(
+    cards.retryButton('id="retry-responses"'),
+    /id="retry-responses"[^>]*data-icon="rotate-cw">Try again/,
+  );
+  assert.match(
+    cards.loadingCard("Loading members…"),
+    /role="status"[^>]*aria-busy="true"[\s\S]*Loading members…/,
+  );
+  assert.match(cards.statCard("Accepted", "42"), /class="stat-value">42</);
+  assert.match(
+    cards.statCard("Accepted", "Unavailable"),
+    /class="stat-value stat-text">Unavailable</,
+  );
+});
+
+test("field limits count UTF-8 bytes and review schedules must move forward", () => {
+  const checks = vm.runInNewContext(
+    `${source.slice(source.indexOf("function syncQuestionChoices("), source.indexOf("function bindQuestionControls("))}\n({ checkByteLimit, checkSchedule, syncQuestionChoices })`,
+    { utf8Length: (value) => new TextEncoder().encode(value).length },
+  );
+  const field = (value, max) => ({
+    value,
+    dataset: { maxBytes: String(max), limitLabel: "Title" },
+    message: "",
+    setCustomValidity(message) {
+      this.message = message;
+    },
+  });
+  // 101 Nepali letters are 303 bytes but only 101 UTF-16 units, so maxlength
+  // alone would let them through.
+  const nepali = field("अ".repeat(101), 300);
+  checks.checkByteLimit(nepali);
+  assert.match(nepali.message, /Title is 303 bytes; the limit is 300/);
+  const fits = field("अ".repeat(100), 300);
+  checks.checkByteLimit(fits);
+  assert.equal(fits.message, "");
+  const schedule = (opens, closes) => {
+    const closesAt = field(closes, 0);
+    checks.checkSchedule({
+      elements: { opensAt: { value: opens }, closesAt },
+    });
+    return closesAt.message;
+  };
+  assert.equal(schedule("", "2026-01-01T10:00"), "");
+  assert.equal(schedule("2026-01-01T09:00", "2026-01-01T10:00"), "");
+  assert.match(schedule("2026-01-01T10:00", "2026-01-01T10:00"), /after/);
+  assert.match(schedule("2026-01-02T10:00", "2026-01-01T10:00"), /after/);
+  const limits = { max_choices: 3, max_choice_label_bytes: 6 };
+  const question = (type, options) => {
+    const choices = field(options.join("\n"), 0);
+    const container = { hidden: false };
+    return {
+      choices,
+      container,
+      querySelector: (selector) =>
+        selector === "[name=qtype]"
+          ? { value: type }
+          : selector === "[name=qoptions]"
+            ? choices
+            : container,
+    };
+  };
+  const tooMany = question("single", ["a", "b", "c", "d"]);
+  checks.syncQuestionChoices(tooMany, limits);
+  assert.match(tooMany.choices.message, /at most 3 choices/);
+  const tooLong = question("multiple", ["a", "अ".repeat(3)]);
+  checks.syncQuestionChoices(tooLong, limits);
+  assert.match(tooLong.choices.message, /within 6 bytes/);
+  const hiddenText = question("text", ["only one"]);
+  checks.syncQuestionChoices(hiddenText, limits);
+  assert.equal(hiddenText.choices.message, "");
+  assert.equal(hiddenText.container.hidden, true);
+});
+
+test("the skip link stacks above the sticky header and mobile navigation", () => {
+  const layer = (name) =>
+    Number(styles.match(new RegExp(`--layer-${name}:\\s*(\\d+)`))?.[1]);
+  assert.ok(layer("skip-link") > layer("toast"));
+  assert.ok(layer("toast") > layer("nav"));
+  assert.ok(layer("nav") > layer("header"));
+  assert.match(
+    styles,
+    /\.skip-link\s*\{[^}]*z-index:\s*var\(--layer-skip-link\)/,
+  );
 });
