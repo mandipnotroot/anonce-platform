@@ -20,7 +20,8 @@
   <a href="#quickstart-disposable-local-https">Quickstart</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="SECURITY.md">Security</a>
+  <a href="SECURITY.md">Security</a> ·
+  <a href="CODE_OF_CONDUCT.md">Code of Conduct</a>
 </p>
 
 A Go/PostgreSQL modular monolith serves HTML, CSS, and vanilla browser ES modules
@@ -248,7 +249,8 @@ for check details, browser E2E setup, and coverage guidance.
 ## Contributing and license
 
 [Source](https://github.com/mandipnotroot/anonce-platform) ·
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) ·
+[Code of Conduct](CODE_OF_CONDUCT.md)
 
 Original material is **AGPL-3.0-only**, not “or later”; see [LICENSE](LICENSE).
 Network deployments must offer complete corresponding source for their exact

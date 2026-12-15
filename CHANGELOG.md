@@ -7,6 +7,11 @@
 
 ## Unreleased
 
+### Added
+
+- Code of conduct, issue forms, and a pull request template covering Conventional
+  Commits, verification evidence, and synthetic-data-only reporting.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

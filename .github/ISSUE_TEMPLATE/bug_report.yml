@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Bug report
+description: Report a reproducible problem with disposable, synthetic data.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include real credentials, private keys, recovery phrases, response
+        plaintext, or identifying submission data.** Use synthetic test data only.
+        Report security vulnerabilities through the private advisory channel, not here.
+  - type: checkboxes
+    attributes:
+      label: Acknowledgements
+      options:
+        - label: This is not a security vulnerability; those go to the private [advisory channel](https://github.com/mandipnotroot/anonce-platform/security/advisories/new), not a public issue.
+          required: true
+        - label: This report does not include real credentials, private keys, recovery phrases, response plaintext, or identifying submission data.
+          required: true
+  - type: input
+    attributes:
+      label: Affected revision or commit
+      description: Output of `git rev-parse HEAD`, a release tag, or the commit you tested.
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Deployment mode
+      options:
+        - Local Compose (anonce.local)
+        - Public Compose deployment
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Browser and version
+      placeholder: e.g. Firefox 134.0
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Go and Node.js versions (if relevant)
+      placeholder: e.g. go1.27.4, node v26.x
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Reproduction steps
+      description: Minimal numbered steps using synthetic data.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Additional context
+      description: Logs, screenshots, or other detail. Redact anything identifying.
+    validations:
+      required: false

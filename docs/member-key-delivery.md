@@ -139,7 +139,7 @@ aad  = E('review-content-key-aad',  deployment_id, org_id, review_id, D, M, K)
 - Network/timing correlation remains possible.
 - Server cannot prove an envelope contains the right key.
 
-Follow the [verification requirements](../CONTRIBUTING.md#verification-and-release-gates)
+Follow the [verification requirements](../CONTRIBUTING.md#verification-checks)
 with these contract-specific cases:
 
 - Registration binding/input failures and vault mismatch.
@@ -165,7 +165,7 @@ with these contract-specific cases:
   estimates exclude network latency and throttling.
 - Use only disposable synthetic databases for PostgreSQL benchmarks. Database
   fixtures and role requirements follow the
-  [verification gates](../CONTRIBUTING.md#verification-and-release-gates).
+  [verification gates](../CONTRIBUTING.md#verification-checks).
 - With `ANONCE_TEST_DATABASE_URL` pointing to such a database, run
   `go test ./internal/server -run '^$' -bench '^BenchmarkPublicationStorage$' -benchtime=1x -benchmem`.
   This measures snapshot freezing, bounded recipient queries, production envelope

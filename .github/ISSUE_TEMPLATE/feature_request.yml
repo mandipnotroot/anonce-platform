@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Feature request
+description: Propose a new behavior or capability.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem statement
+      description: What problem does this solve, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: What should happen instead?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: checkboxes
+    attributes:
+      label: Security and privacy invariants
+      options:
+        - label: I understand that any proposed change must respect the project's security and privacy invariants (see [security and privacy invariants](https://github.com/mandipnotroot/anonce-platform/blob/main/AGENTS.md#security-and-privacy-invariants)), including browser-only secrets, anonymous credential omission, and no identifying submission data.
+          required: true

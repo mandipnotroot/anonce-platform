@@ -127,7 +127,7 @@
 
 ## Verification and evidence
 
-- Follow [verification and release gates](CONTRIBUTING.md#verification-and-release-gates);
+- Follow [verification and release gates](CONTRIBUTING.md#verification-checks);
   keep run results in pull requests or CI artifacts, not checked-in execution diaries.
 - Run focused checks appropriate to changed behavior, including negative cases
   and security/concurrency boundaries. Record exact commands, exit statuses,
