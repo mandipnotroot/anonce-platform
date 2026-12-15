@@ -456,7 +456,11 @@ a {
   border: 2px solid var(--line);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: overview-spin 800ms linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-indicator {
+    animation: overview-spin 800ms linear infinite;
+  }
 }
 @keyframes overview-spin {
   to {
@@ -546,17 +550,19 @@ textarea {
   font-weight: 700;
   color: var(--status-positive-ink);
 }
-.inline,
 .toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
 }
 .inline > * {
   flex: 1;
-}
-.toolbar {
-  flex-wrap: wrap;
 }
 .check,
 .answer-option {
@@ -606,8 +612,11 @@ textarea {
   border-radius: var(--radius-control);
   background: var(--surface);
   box-shadow: 0 2px 5px #172a3a0a;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .word b {
+  flex: none;
   color: var(--muted);
   font-size: 11px;
 }
@@ -627,9 +636,6 @@ textarea {
 .button.ghost .icon {
   filter: var(--secondary-icon-filter);
 }
-.button.danger .icon {
-  filter: var(--button-icon-filter);
-}
 .button:disabled .icon {
   filter: var(--secondary-icon-filter);
 }
@@ -641,9 +647,6 @@ textarea {
     background: var(--blue);
     color: var(--button-ink);
   }
-}
-.inline {
-  gap: var(--space-4);
 }
 .recovery-actions [role="status"] {
   flex-basis: 100%;
@@ -771,9 +774,6 @@ textarea {
 .page-head > :first-child {
   min-width: 0;
 }
-.page-head .subtitle {
-  margin-top: var(--space-3);
-}
 .question-preview {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -849,10 +849,6 @@ textarea {
 .source-link {
   min-height: 32px;
 }
-.recovery-actions {
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
 .stat {
   min-width: 0;
   padding: var(--space-5);
@@ -915,9 +911,20 @@ textarea {
   cursor: not-allowed;
 }
 .skeleton {
-  height: 100px;
   border-radius: 6px;
   background: var(--soft);
+}
+.skeleton-group {
+  display: grid;
+  gap: var(--space-3);
+}
+.skeleton-line {
+  height: 14px;
+  max-width: 220px;
+}
+.skeleton-block {
+  height: 84px;
+  border-radius: var(--radius-control);
 }
 .load-more,
 .retry-button {
@@ -1209,7 +1216,11 @@ textarea {
   font-size: 14px;
   line-height: 1.5;
   pointer-events: auto;
-  animation: toast-in 0.18s ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toast-in 0.18s ease-out;
+  }
 }
 .toast-success {
   border-left-color: var(--status-positive-line);
@@ -1259,12 +1270,6 @@ textarea {
     transform: translateY(0);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .toast,
-  .loading-indicator {
-    animation: none;
-  }
-}
 @media (max-width: 640px) {
   .toast-region {
     top: calc(10px + env(safe-area-inset-top));
@@ -1303,6 +1308,9 @@ select:focus-visible {
   }
   .content {
     max-width: 760px;
+  }
+  .page-head {
+    flex-wrap: wrap;
   }
   .site-header {
     display: grid;
@@ -1397,6 +1405,9 @@ select:focus-visible {
   .nav a.active {
     box-shadow: inset 0 -2px 0 var(--blue);
   }
+  .site-header .nav a:focus-visible {
+    outline-offset: -3px;
+  }
   .main {
     padding: 30px 0 calc(100px + env(safe-area-inset-bottom));
   }
@@ -1462,7 +1473,7 @@ select:focus-visible {
   .inline {
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
+    gap: 0;
   }
   .word-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1502,9 +1513,6 @@ select:focus-visible {
   }
   .toolbar > .button {
     flex: 1 1 100%;
-  }
-  .inline {
-    gap: 0;
   }
   .review-info {
     flex-basis: calc(100% - 32px);

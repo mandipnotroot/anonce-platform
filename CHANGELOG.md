@@ -17,6 +17,16 @@
 - Align the Dockerfile, CI, and Compose toolchain and base images: Go 1.27.5,
   Node 26.15.0, `golang:1.27.5-alpine3.25`, `node:26.15.0-alpine3.25`, and
   `postgres:19.0-alpine3.25`.
+- Move keyboard focus to the new page's heading when navigating between routes,
+  send focus into the "Add by email" and "Invite link" forms when they open,
+  and keep a visible focus outline on the mobile bottom navigation.
+- Show inline, linked validation text under required multiple-choice questions
+  instead of relying only on the browser's default validation message.
+- Keep long recovery-phrase words and wide page headings from overflowing
+  their layout at narrow screen widths.
+- Replace the response-loading placeholder with one closer to the size of the
+  content it precedes, and apply reduced-motion handling where each animation
+  is defined instead of only as an override.
 
 ## [0.1.0] - 2026-12-13
 

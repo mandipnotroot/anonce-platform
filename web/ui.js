@@ -12,7 +12,8 @@ let session = null,
   pendingResponses = [],
   reviewNext = null,
   busy = false,
-  loadGeneration = 0;
+  loadGeneration = 0,
+  lastFocusedRouteHash = location.hash.replace(/^#/, "");
 let acknowledgedPhraseHash = location.hash;
 function protectRecoveryPhrase() {
   if (!phrase) {
@@ -278,6 +279,14 @@ function frame(body, title = "Workspace") {
     accessibleMarker.textContent = " required";
     label.appendChild(accessibleMarker);
   });
+  const currentRouteHash = routeHash();
+  if (currentRouteHash !== lastFocusedRouteHash) {
+    lastFocusedRouteHash = currentRouteHash;
+    const main = root.querySelector("#main-content");
+    const heading = main.querySelector("h1");
+    if (heading) heading.tabIndex = -1;
+    (heading || main).focus({ preventScroll: true });
+  }
 }
 function head(title, sub, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p class="subtitle">${esc(sub)}</p>` : ""}</div>${action}</div>`;
@@ -804,16 +813,18 @@ function renderOrgs() {
       }),
   );
   if (currentOrg && canManage) {
-    document
-      .querySelector("#add-toggle")
-      ?.addEventListener("click", () =>
-        document.querySelector("#add-area").classList.toggle("hidden"),
-      );
-    document
-      .querySelector("#invite-toggle")
-      ?.addEventListener("click", () =>
-        document.querySelector("#invite-area").classList.toggle("hidden"),
-      );
+    document.querySelector("#add-toggle")?.addEventListener("click", () => {
+      const area = document.querySelector("#add-area");
+      const opening = area.classList.contains("hidden");
+      area.classList.toggle("hidden");
+      if (opening) area.querySelector("input,select,textarea")?.focus();
+    });
+    document.querySelector("#invite-toggle")?.addEventListener("click", () => {
+      const area = document.querySelector("#invite-area");
+      const opening = area.classList.contains("hidden");
+      area.classList.toggle("hidden");
+      if (opening) area.querySelector("input,select,textarea")?.focus();
+    });
     bind("#add-member", async (fd) => {
       await api.addMember({
         orgId: currentOrg.id,
@@ -1267,7 +1278,7 @@ function renderResponseResults(result, error, r) {
   if (error)
     return `<section class="card empty"><strong>Could not load responses</strong>Try again shortly.<button class="button secondary retry-button" id="retry-responses">Try again</button></section>`;
   if (!result)
-    return `<section class="card form-card"><div class="skeleton" aria-label="Loading responses"></div></section>`;
+    return `<section class="card form-card"><div class="skeleton-group" aria-label="Loading responses"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-block"></div><div class="skeleton skeleton-block"></div></div></section>`;
   const items = Array.isArray(result.items) ? result.items : [],
     questions = r.questions || [];
   if (!items.length)
@@ -1337,31 +1348,31 @@ async function renderRespond(id, isCurrent) {
   }
   const questions = r.questions || [];
   frame(
-    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<div class="alert">Your response is submitted without account credentials. Availability follows review status and limits.</div><form id="respond">${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? ' <span aria-label="required">*</span>' : ""}</legend>${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}> ${esc(o)}</label>`).join("")}</fieldset>`).join("")}${formError()}<button class="button" type="submit">Send response</button></form><div id="receipt"></div><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></section>`,
+    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<div class="alert">Your response is submitted without account credentials. Availability follows review status and limits.</div><form id="respond">${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? ' <span aria-label="required">*</span>' : ""}</legend>${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`).join("") + (q.required && q.type === "multiple" ? `<p class="form-error" id="q-error-${i}" role="alert"></p>` : "")}</fieldset>`).join("")}${formError()}<button class="button" type="submit">Send response</button></form><div id="receipt"></div><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></section>`,
     "Respond",
   );
-  document.querySelectorAll("#respond input[type=checkbox]").forEach((input) =>
-    input.addEventListener("change", () => {
-      const group = document.querySelectorAll(
-        `#respond input[name="${input.name}"]`,
-      );
-      group[0]?.setCustomValidity(
-        [...group].some((x) => x.checked) ? "" : "Choose at least one answer.",
-      );
-    }),
-  );
+  const reportGroupValidity = (name) => {
+    const group = [
+      ...document.querySelectorAll(`#respond input[name="${name}"]`),
+    ];
+    const valid = group.some((x) => x.checked);
+    group[0]?.setCustomValidity(valid ? "" : "Choose at least one answer.");
+    group.forEach((x) => x.setAttribute("aria-invalid", String(!valid)));
+    const message = document.querySelector(
+      `#q-error-${name.replace("q-", "")}`,
+    );
+    if (message)
+      message.textContent = valid ? "" : "Choose at least one answer.";
+  };
+  document
+    .querySelectorAll("#respond input[type=checkbox]")
+    .forEach((input) =>
+      input.addEventListener("change", () => reportGroupValidity(input.name)),
+    );
   document.querySelector("#respond").addEventListener("submit", (e) => {
     for (const q of questions) {
-      if (q.required && q.type === "multiple") {
-        const group = [
-          ...document.querySelectorAll(
-            `#respond input[name="q-${questions.indexOf(q)}"]`,
-          ),
-        ];
-        group[0]?.setCustomValidity(
-          group.some((x) => x.checked) ? "" : "Choose at least one answer.",
-        );
-      }
+      if (q.required && q.type === "multiple")
+        reportGroupValidity(`q-${questions.indexOf(q)}`);
     }
     if (!e.currentTarget.reportValidity()) {
       e.preventDefault();
