@@ -78,6 +78,10 @@
 
 ### Fixed
 
+- Show a newly created invite link in view, focus and select it, and copy it
+  automatically. When the browser blocks copying, the link stays selected and
+  the message asks for a manual copy. An invite response without a token now
+  reports an error instead of showing a broken link.
 - Keep the focused skip link above the sticky header and mobile navigation.
 - Keep member role names fully visible in the members table at tablet widths.
 - Let browser setup be retried after a failure without reloading the page, and

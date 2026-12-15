@@ -214,13 +214,15 @@ function toast(message, type = "error") {
   }
   resume();
 }
-async function copyText(value, label = "Text") {
+async function copyText(value, label = "Text", field) {
   try {
     if (!navigator.clipboard?.writeText)
       throw new Error("Clipboard unavailable");
     await navigator.clipboard.writeText(value);
     toast(`${label} copied.`, "success");
   } catch {
+    field?.focus();
+    field?.select();
     toast(
       `Could not copy ${label.toLowerCase()}. Select and copy it manually.`,
       "error",
@@ -915,15 +917,35 @@ function renderOrgs() {
           role: fd.get("role"),
           expiresAt,
         });
-      toast("Invite link created.", "success");
-      document.querySelector("#invite-result").innerHTML =
-        `<div class="notice invite-notice">Invite link created. Share it with one person: it works once, expires at the time you chose, and anyone who has it can ask to join.<div class="share-box"><input readonly value="${esc(location.origin + location.pathname + "#/invite/" + r.token)}" aria-label="Invite link"><button class="button small" data-icon="copy" type="button" id="copy">Copy</button></div></div>`;
-      renderButtonIcons(document.querySelector("#invite-result"));
-      document.querySelector("#copy").onclick = () =>
-        copyText(
-          location.origin + location.pathname + "#/invite/" + r.token,
-          "Invite link",
-        );
+      if (typeof r?.token !== "string" || !r.token)
+        throw new Error("Could not create the invite link. Please try again.");
+      const link = location.origin + location.pathname + "#/invite/" + r.token;
+      const result = document.querySelector("#invite-result");
+      result.innerHTML = `<div class="notice invite-notice">Invite link created. Share it with one person: it works once, expires at the time you chose, and anyone who has it can ask to join.<div class="share-box"><input readonly value="${esc(link)}" aria-label="Invite link"><button class="button small" data-icon="copy" type="button" id="copy">Copy</button></div></div>`;
+      renderButtonIcons(result);
+      const field = result.querySelector("input");
+      result.querySelector("#copy").onclick = () =>
+        copyText(link, "Invite link", field);
+      // Centering keeps the field and Copy button clear of the sticky header
+      // and the mobile bottom navigation.
+      result.querySelector(".invite-notice").scrollIntoView({
+        block: "center",
+      });
+      field.focus({ preventScroll: true });
+      field.select();
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      } catch {
+        // The link stays visible and selected for a manual copy.
+      }
+      toast(
+        copied
+          ? "Invite link created and copied."
+          : "Invite link created. Copy it from the field.",
+        "success",
+      );
     });
     loadMembersIfAllowed(currentOrg, loadMembers);
   }

@@ -76,6 +76,9 @@ export const setMockRole=role=>mockRole=role;
 export const listOrganizations=async()=>({items:[{id:"org",name:"Demo workspace",role:mockRole,status:"approved"},{id:"other",name:"Other workspace",role:mockRole,status:"approved"},{id:"respondent-org",name:"Respondent workspace",role:"respondent",status:"approved"},{id:"reviewer-org",name:"Reviewer workspace",role:"reviewer",status:"approved"},{id:"pending-org",name:"Pending workspace",role:"owner",status:"pending"},{id:"revoked-org",name:"Revoked workspace",role:"owner",status:"revoked"}]});
 export const listMembers=async({orgId})=>{memberCalls.push(orgId);if(!["owner","admin"].includes(organizationRole(orgId)))throw new Error("Forbidden");return {items:[{id:"owner",email:"owner@example.net",role:"owner",status:"approved"},{id:"admin",email:"administrator.with.a.deliberately.long.address@subdomain.example.organization.example",role:"admin",status:"approved"},{id:"reviewer",email:"reviewer@example.net",role:"reviewer",status:"approved"},{id:"respondent",email:"respondent@example.net",role:"respondent",status:"approved"},{id:"pending",email:"pending@example.net",role:"respondent",status:"pending"},{id:"revoked",email:"revoked@example.net",role:"reviewer",status:"revoked"}]};};
 export const addMember=async({email,role})=>addedMembers.push({email,role});
+let inviteToken="mock-invite-token";
+export const setInviteToken=value=>inviteToken=value;
+export const createInvite=async()=>({token:inviteToken});
 export const approveMember=async()=>{};
 export const revokeMember=async()=>{};
 export const changeMemberRole=async()=>{};
@@ -901,6 +904,144 @@ try {
     [{ email: "new.member@example.net", role: "admin" }],
   );
   await captures("members");
+
+  // Invite link creation: the link must be visible, focused, selected and
+  // copied (when the clipboard allows it) without a second user action.
+  const inviteLink = `http://127.0.0.1:${port}/index.html#/invite/mock-invite-token`;
+  const dismissToasts = () =>
+    page
+      .locator("#toast-region button")
+      .evaluateAll((buttons) => buttons.forEach((button) => button.click()));
+  const createInviteLink = async () => {
+    await dismissToasts();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (await page.locator("#invite-area").isHidden())
+      await page.locator("#invite-toggle").click();
+    await page.getByRole("button", { name: "Create invite link" }).click();
+  };
+  const inviteState = (label) =>
+    page.evaluate((label) => {
+      const field = document.querySelector("#invite-result input");
+      const copy = document.querySelector("#invite-result #copy");
+      const visible = (node) => {
+        const rect = node.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        return (
+          rect.top >= 0 &&
+          rect.bottom <= innerHeight &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          document.elementFromPoint(x, y) === node
+        );
+      };
+      return {
+        label,
+        value: field?.value,
+        fieldVisible: field ? visible(field) : false,
+        copyVisible: copy ? visible(copy) : false,
+        focused: field === document.activeElement,
+        selected:
+          field?.selectionStart === 0 &&
+          field?.selectionEnd === field?.value.length,
+      };
+    }, label);
+  // A missing token is an error, never a link ending in "undefined".
+  await page.evaluate(async () => (await import("/app.js")).setInviteToken(""));
+  await createInviteLink();
+  await page.locator("#toast-region .toast-error").first().waitFor();
+  assert.equal(
+    await page.locator("#invite-result input").count(),
+    0,
+    "invite without a token must not render a link",
+  );
+  await page.evaluate(async () =>
+    (await import("/app.js")).setInviteToken("mock-invite-token"),
+  );
+  for (const viewport of [
+    { width: 1365, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const at = `${viewport.width}px`;
+    await page.evaluate(() => navigator.clipboard.writeText("stale"));
+    await createInviteLink();
+    await page
+      .locator("#toast-region")
+      .getByText("Invite link created and copied.", { exact: true })
+      .waitFor();
+    const created = await inviteState("created");
+    assert.equal(created.value, inviteLink, `invite link text at ${at}`);
+    assert.equal(created.fieldVisible, true, `invite field hidden at ${at}`);
+    assert.equal(created.copyVisible, true, `Copy button hidden at ${at}`);
+    assert.equal(created.focused, true, `invite field not focused at ${at}`);
+    assert.equal(created.selected, true, `invite field not selected at ${at}`);
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      inviteLink,
+      `invite link was not copied at ${at}`,
+    );
+    assert.equal(
+      await page.locator("#toast-region .toast-error").count(),
+      0,
+      `successful creation shows an error at ${at}`,
+    );
+    await page.evaluate(() => navigator.clipboard.writeText("stale"));
+    await dismissToasts();
+    await page.locator("#invite-result #copy").click();
+    await page
+      .locator("#toast-region")
+      .getByText("Invite link copied.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      inviteLink,
+      `Copy button did not copy at ${at}`,
+    );
+    for (const mode of ["unavailable", "rejected"]) {
+      await page.evaluate((mode) => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value:
+            mode === "unavailable"
+              ? undefined
+              : { writeText: () => Promise.reject(new Error("denied")) },
+        });
+      }, mode);
+      await createInviteLink();
+      await page
+        .locator("#toast-region")
+        .getByText("Invite link created. Copy it from the field.", {
+          exact: true,
+        })
+        .waitFor();
+      const failed = await inviteState(mode);
+      assert.equal(failed.value, inviteLink, `${mode} link text at ${at}`);
+      assert.equal(failed.fieldVisible, true, `${mode} field hidden at ${at}`);
+      assert.equal(failed.copyVisible, true, `${mode} Copy hidden at ${at}`);
+      assert.equal(failed.focused, true, `${mode} field unfocused at ${at}`);
+      assert.equal(failed.selected, true, `${mode} field unselected at ${at}`);
+      assert.equal(
+        await page.locator("#toast-region .toast-error").count(),
+        0,
+        `${mode} automatic copy stacked an error toast at ${at}`,
+      );
+      await page.locator("#invite-role").focus();
+      await page.locator("#invite-result #copy").click();
+      await page
+        .locator("#toast-region")
+        .getByText("Could not copy invite link. Select and copy it manually.")
+        .waitFor();
+      const manual = await inviteState(mode);
+      assert.equal(manual.value, inviteLink, `${mode} link kept at ${at}`);
+      assert.equal(manual.focused, true, `${mode} Copy did not focus field`);
+      assert.equal(manual.selected, true, `${mode} Copy did not select field`);
+      await page.evaluate(() => {
+        delete navigator.clipboard;
+      });
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 720 });
 
   for (const id of ["pending-org", "revoked-org"]) {
     const open = page.locator(`[data-org="${id}"]`);

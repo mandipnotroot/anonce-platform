@@ -1217,7 +1217,6 @@ test("browser theme metadata follows light and dark system preference", () => {
 test("successful mutations report success without duplicating password inline feedback", () => {
   for (const message of [
     "Organization created.",
-    "Invite link created.",
     "Member approved.",
     "Membership revoked.",
     "Password updated.",
