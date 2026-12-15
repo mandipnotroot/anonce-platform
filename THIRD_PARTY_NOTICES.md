@@ -1467,7 +1467,7 @@ Versions are resolved from go.mod/go.sum and the installed module graph. The
 license texts below are reproduced from each installed module LICENSE file.
 Additional test-support modules in the resolved graph are identified separately.
 
-### github.com/cloudflare/circl v1.6.3
+### github.com/cloudflare/circl v1.6.5
 
 Source: https://github.com/cloudflare/circl. Classification: runtime dependency.
 
@@ -1611,7 +1611,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/jackc/pgx/v5 v5.8.0
+### github.com/jackc/pgx/v5 v5.13.0
 
 Source: https://github.com/jackc/pgx/v5. Classification: runtime dependency.
 
@@ -1640,7 +1640,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/jackc/puddle/v2 v2.2.2
+### github.com/jackc/puddle/v2 v2.2.3
 
 Source: https://github.com/jackc/puddle/v2. Classification: runtime dependency.
 
@@ -1731,7 +1731,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### golang.org/x/crypto v0.48.0
+### golang.org/x/crypto v0.60.0
 
 Source: https://golang.org/x/crypto. Classification: runtime dependency.
 
@@ -1765,7 +1765,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/sync v0.19.0
+### golang.org/x/sync v0.25.0
 
 Source: https://golang.org/x/sync. Classification: runtime dependency.
 
@@ -1799,7 +1799,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/sys v0.41.0
+### golang.org/x/sys v0.50.0
 
 Source: https://golang.org/x/sys. Classification: runtime dependency.
 
@@ -1833,7 +1833,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/text v0.34.0
+### golang.org/x/text v0.44.0
 
 Source: https://golang.org/x/text. Classification: runtime dependency.
 

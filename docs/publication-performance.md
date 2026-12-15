@@ -67,7 +67,7 @@
 
 ## Reproduce a live benchmark
 
-- The current harness uses PostgreSQL `19.0-alpine3.24`; the reference findings
+- The current harness uses PostgreSQL `19.0-alpine3.25`; the reference findings
   above have not been remeasured on that version.
 
 1. Install the pinned dependencies with `npm ci` and install Playwright Chromium.
