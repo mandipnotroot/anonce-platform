@@ -946,7 +946,7 @@ paths:
     get:
       operationId: listContentRecipients
       summary: Page frozen publication recipients and authenticated encryption keys
-      description: Full session, approved organization member, and review creator only. Pages contain at most 100 frozen snapshot recipients, including creator, ordered bytewise by canonical membership ID. next is the last returned ID or null. Browser verifies certificates and signed key bindings before wrapping content keys. Later membership changes do not alter this snapshot.
+      description: Full session, approved organization member, and review creator only. Pages contain at most 100 frozen snapshot recipients, including creator, ordered bytewise by canonical membership ID. next is the last returned ID or null. Browser verifies certificates and signed key bindings before wrapping content keys. Later membership changes do not alter this snapshot. Returns 409 publication_conflict when the snapshot is missing, expired, or for a different draft revision, or when the review is no longer a draft.
       parameters:
         - name: publication_id
           in: query
@@ -981,7 +981,7 @@ paths:
     post:
       operationId: startReviewPublication
       summary: Validate descriptor and freeze approved recipient snapshot
-      description: SignedEnvelope payload decodes to ReviewPublicationStart. Full session, approved creator, membership_sig. Validates descriptor v3 against the saved draft and current certificate under organization then review locks. Freezes at most 100000 recipients for 24 hours. Only one active snapshot per review; stale or expired snapshots may be replaced. No content keys are exposed by staging.
+      description: SignedEnvelope payload decodes to ReviewPublicationStart. Full session, approved creator, membership_sig. Validates descriptor v3 against the saved draft and current certificate under organization then review locks. Freezes at most 100000 recipients for 24 hours. Only one active snapshot per review; stale or expired snapshots may be replaced. No content keys are exposed by staging. Returns 409 publication_conflict when an unexpired snapshot already exists for the same draft revision, and 409 recipient_limit when the organization has no approved recipients or more than 100000.
       x-challenge-action: review-publication-start
       x-payload-schema: "#/components/schemas/ReviewPublicationStart"
       parameters:
@@ -1012,7 +1012,7 @@ paths:
     post:
       operationId: uploadReviewPublicationEnvelopes
       summary: Atomically stage up to 100 recipient envelopes
-      description: SignedEnvelope payload decodes to ReviewPublicationEnvelopes. Full session, approved creator, membership_sig. Every membership and key ID must match the frozen snapshot. Reject duplicate coverage and conflicting request IDs; exact retries return the original acknowledgment. Staged envelopes are not readable through review views.
+      description: SignedEnvelope payload decodes to ReviewPublicationEnvelopes. Full session, approved creator, membership_sig. Every membership and key ID must match the frozen snapshot. Reject duplicate coverage and conflicting request IDs; exact retries return the original acknowledgment. Staged envelopes are not readable through review views. Returns 409 publication_conflict when the snapshot is missing, expired, or for a different draft revision, or the review is no longer a draft; returns 409 recipient_set_conflict for a duplicate membership in the batch or an envelope that does not match the frozen snapshot.
       x-challenge-action: review-publication-envelopes
       x-payload-schema: "#/components/schemas/ReviewPublicationEnvelopes"
       parameters:
@@ -1040,7 +1040,7 @@ paths:
     post:
       operationId: publishReview
       summary: Atomically publish a complete recipient snapshot
-      description: SignedEnvelope payload decodes to ReviewPublish. Action review-publish; creator and approved member, full session, membership_sig. Requires an unexpired snapshot, matching draft revision, current creator certificate authorization, and exactly one staged envelope per frozen recipient. Atomically publishes the saved signed descriptor and envelopes. No vault write at publication; server cannot validate encrypted question semantics or prove wrapped keys are correct.
+      description: SignedEnvelope payload decodes to ReviewPublish. Action review-publish; creator and approved member, full session, membership_sig. Requires an unexpired snapshot, matching draft revision, current creator certificate authorization, and exactly one staged envelope per frozen recipient. Atomically publishes the saved signed descriptor and envelopes. No vault write at publication; server cannot validate encrypted question semantics or prove wrapped keys are correct. Returns 409 publication_conflict when the snapshot is missing, expired, or for a different draft revision, and 409 recipient_set_conflict when the staged envelopes do not cover exactly the frozen recipient set.
       x-challenge-action: review-publish
       x-content-key-contract: member-key-delivery.md
       x-payload-schema: "#/components/schemas/ReviewPublish"
@@ -1273,7 +1273,7 @@ components:
       }
     Conflict:
       {
-        description: "CAS or request reuse conflict: revision_conflict, epoch_conflict, request_conflict, conflict; membership rules may return not_pending, not_approved, already_member or last_owner.",
+        description: "CAS or request reuse conflict: revision_conflict, epoch_conflict, request_conflict, conflict; membership rules may return not_pending, not_approved, already_member or last_owner; review publication may return publication_conflict, recipient_set_conflict or recipient_limit.",
         content:
           {
             application/json:
@@ -1753,7 +1753,11 @@ components:
         id: { $ref: "#/components/schemas/ID" }
         membership_id: { $ref: "#/components/schemas/ID" }
         org_id: { $ref: "#/components/schemas/ID" }
-        name: { type: string }
+        name:
+          {
+            type: string,
+            description: "Organization name, 1..200 UTF-8 bytes (not characters).",
+          }
         role: { $ref: "#/components/schemas/Role" }
         status: { $ref: "#/components/schemas/MemberState" }
         state: { $ref: "#/components/schemas/MemberState" }
@@ -1798,7 +1802,7 @@ components:
                 type: string,
                 minLength: 1,
                 maxLength: 200,
-                description: 1..200 UTF-8 bytes.,
+                description: "Limit is 1..200 UTF-8 bytes, enforced by the server. maxLength counts characters, so it is only a necessary bound; multibyte names can be rejected below 200 characters.",
               },
           },
       }
@@ -1813,7 +1817,11 @@ components:
             description: "Organization ID, not membership ID.",
           }
         org_id: { $ref: "#/components/schemas/ID" }
-        name: { type: string }
+        name:
+          {
+            type: string,
+            description: "Organization name, 1..200 UTF-8 bytes (not characters).",
+          }
         membership_id: { $ref: "#/components/schemas/ID" }
         certificate: { $ref: "#/components/schemas/Binary" }
         role: { const: owner }

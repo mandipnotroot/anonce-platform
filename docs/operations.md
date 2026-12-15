@@ -9,7 +9,7 @@ Use synthetic data; see [security limitations](../SECURITY.md#security-limitatio
 
 | Prerequisite    | Contract                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
-| Runtime         | Docker Compose v2 or later; PostgreSQL `19.0-alpine3.24`; build toolchains are pinned in `docker/Dockerfile` |
+| Runtime         | Docker Compose v2 or later; PostgreSQL `19.0-alpine3.25`; build toolchains are pinned in `docker/Dockerfile` |
 | Public ingress  | DNS for one domain; inbound TCP 80/443; optionally allow UDP 443 for HTTP/3                                  |
 | Published ports | Compose publishes TCP 80/443 and UDP 443 through Caddy only                                                  |
 | User flows      | Browser-only, same-origin HTTPS                                                                              |
@@ -35,7 +35,7 @@ Use synthetic data; see [security limitations](../SECURITY.md#security-limitatio
 
 - PostgreSQL 19 uses backend-owned initialization scripts in `db/init` by default; `ANONCE_DB_INIT_DIR` can override that directory.
 - Before startup, confirm it contains nonempty reviewed scripts, not an empty placeholder.
-- They must create distinct member and anonymous login roles using the supplied role passwords, with no superuser, database creation, or role creation permissions.
+- They must create distinct member and anonymous login roles using the supplied role passwords, with `NOSUPERUSER`, `NOCREATEDB`, and `NOCREATEROLE`. Only the member role is granted `CREATE` on the database and on schema `public`.
 - Restrict anonymous grants to its contract; no membership tables. `DATABASE_URL` uses the member role, never `anonce_admin`; `ANON_DATABASE_URL` uses the restricted anonymous role.
 - Initialization runs only on empty volumes.
 - Backend installs the current `db/schema.sql` in one transaction, guarded by an

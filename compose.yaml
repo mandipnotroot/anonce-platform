@@ -43,7 +43,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set member/migration role URL, never administrator}
+      DATABASE_URL: ${DATABASE_URL:?set member role URL, never administrator}
       ANON_DATABASE_URL: ${ANON_DATABASE_URL:?set distinct restricted anonymous role URL}
       ANONCE_ORIGIN: https://${ANONCE_DOMAIN:?set deployment hostname}
       ANONCE_ADDR: :8080

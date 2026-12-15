@@ -14,7 +14,8 @@
 
 1. Fork and clone the repository, then create a branch for your change.
 2. Install the Go version declared in `go.mod` and the Node.js version used in
-   [CI](.github/workflows/ci.yml).
+   [CI](.github/workflows/ci.yml). CI and the Dockerfile pin a newer Go patch
+   release than the `go.mod` minimum; use that patch release to match them.
 3. Run `make browser`, `make test`, and `make vet` for local checks;
    these do not start the application.
 4. Follow the [README quickstart](README.md#quickstart-disposable-local-https)
@@ -123,6 +124,8 @@ Required standards:
 | Container build                      | `make build`                                                     | Builds images; does not validate deployment                                                                                                                    |
 | Live HTTPS browser E2E               | `npm run test:e2e`                                               | Set `ANONCE_E2E_ORIGIN` to an already-running disposable HTTPS deployment                                                                                      |
 
+- Set `ANONCE_UI_ARTIFACT_DIR` to override where the mock browser UI checks write artifacts;
+  the default is `anonce-ui` under the system temp directory.
 - For a self-signed loopback E2E deployment only, set `ANONCE_E2E_ALLOW_SELF_SIGNED=1`.
   The bypass accepts only `localhost`, `127.0.0.1`, and `[::1]`.
   See [operations](docs/operations.md) for environment setup.

@@ -5,7 +5,7 @@
 - Notable changes follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 - Releases follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [Unreleased]
 
 ### Added
 
@@ -14,9 +14,16 @@
 
 ### Changed
 
+- State in the unsupported-schema errors that database upgrades are unsupported
+  and the database must be recreated.
 - Align the Dockerfile, CI, and Compose toolchain and base images: Go 1.27.5,
   Node 26.15.0, `golang:1.27.5-alpine3.25`, `node:26.15.0-alpine3.25`, and
-  `postgres:19.0-alpine3.25`.
+  `postgres:19.0-alpine3.25`. Documentation, the benchmark Compose file, and
+  third-party notices now match these versions and the current Go modules.
+- Clarify database role permissions, the CI Go toolchain version, the source URL
+  requirement, and `ANONCE_UI_ARTIFACT_DIR` in the contributor and operations
+  documentation. Both UI check scripts write to `anonce-ui` under the system
+  temporary directory unless that variable is set.
 - Move keyboard focus to the new page's heading when navigating between routes,
   send focus into the "Add by email" and "Invite link" forms when they open,
   and keep a visible focus outline on the mobile bottom navigation.
@@ -24,15 +31,14 @@
   instead of relying only on the browser's default validation message.
 - Keep long recovery-phrase words and wide page headings from overflowing
   their layout at narrow screen widths.
-- Replace the response-loading placeholder with one closer to the size of the
-  content it precedes, and apply reduced-motion handling where each animation
-  is defined instead of only as an override.
+- Apply reduced-motion handling where each animation and transition is
+  defined instead of only as an override.
 - Keep a nested review question's padding one spacing step below its
   surrounding card at both desktop and mobile widths.
 - Refresh the web interface: larger small text, clearer input borders, calmer
   secondary buttons, an opaque sticky header, evenly spaced mobile navigation,
   and empty states that explain the next step.
-- Show workspace navigation only when signed in, and give the sign-in,
+- Show the main navigation only when signed in, and give the sign-in,
   registration, and recovery pages their own guidance and links.
 - Mark the current organization, open the creation form directly when there are
   none, and default invite links to expire in seven days.
@@ -41,12 +47,51 @@
 - Show published and closed reviews' questions read-only, and open them on
   their responses from the overview.
 - Ask for unsaved draft changes to be saved before publishing.
-- Offer "Try again" when organizations, reviews, or a response form fail to
-  load, and a link back to the overview after a response is accepted.
+- Offer "Try again" when organizations, reviews, members, responses, or a
+  response form fail to load, and a link back to the overview after a response
+  is accepted. Loading, empty, and error states share one card layout.
 - Set a descriptive page title for each view without including review titles.
+- Use one term for each concept: "organization" (not "workspace"),
+  "invite link", "response" (not "submission"), "Replace recovery phrase", and
+  "Back to overview". The review tab is always "Questions".
+- Say what accepting an invitation does (it asks to join and needs approval by
+  an owner or admin) and what an invite link allows (one use, until it expires).
+  Revoking a member names them and states that content they already received
+  stays with them; closing a review states that it cannot be reopened.
+- Disable and relabel the control while a request runs when publishing,
+  closing, accepting, approving, revoking, exporting, changing a role,
+  loading more reviews or responses, signing out, and checking a pending
+  response, so repeated clicks cannot resend it. A pending
+  response that is still processing shows a status message instead of a timed
+  label.
+- Explain review schedule and response-limit fields, limit responses per member
+  to the protocol range of 1 to 100, and reject a closing time that is not
+  after the opening time.
+- Show an unavailable total in muted text with a note that totals need every
+  review loaded, and give member email addresses the full row on narrow screens.
+- Use the shared spacing, type, radius, layer, and touch-target tokens
+  throughout the stylesheet, and merge duplicated rules. The header bar is a
+  full-width element around a page-width column instead of a clipped shadow.
+- Reject missing or invalid server limits during browser setup instead of
+  falling back to built-in defaults, and match the server's 1024-byte prepared
+  message limit when reading pending responses.
 
 ### Fixed
 
+- Keep the focused skip link above the sticky header and mobile navigation.
+- Keep member role names fully visible in the members table at tablet widths.
+- Let browser setup be retried after a failure without reloading the page, and
+  share one setup attempt between concurrent requests.
+- Explain publishing conflicts and recipient limits, and what to do next.
+- Check review titles (300 bytes), descriptions, question text, choices, and
+  organization names (200 bytes) against the protocol's UTF-8 byte limits and
+  report how far over a value is. The earlier character-count limits rejected
+  valid titles and admitted non-English text that the protocol refused.
+- Stop review metadata separators from starting a wrapped line, and stop the
+  unavailable total from breaking inside a word.
+- Document the `publication_conflict`, `recipient_set_conflict`, and
+  `recipient_limit` responses and the organization name, prepared message, and
+  registration object limits.
 - Hide an icon image that fails to load instead of leaving a broken-image
   glyph, keeping its reserved space so surrounding button and label text
   does not shift.
@@ -163,4 +208,5 @@
   recovery requires the immutable descriptor to remain available. Schema version
   3 requires a fresh pre-release database; existing data is not migrated.
 
+[Unreleased]: https://github.com/mandipnotroot/anonce-platform/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/mandipnotroot/anonce-platform/releases/tag/v0.1.0

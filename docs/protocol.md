@@ -216,9 +216,11 @@ Use established libraries, not homegrown primitives.
 | Authenticated pending-object ciphertext | 1048592 | Padded plaintext plus authentication tag                     |
 | Anonymous response ciphertext maximum   |  524288 | HPKE ciphertext including tag, excluding base64url expansion |
 | Anonymous/public API request body       | 1048576 | Complete JSON including base64url expansion                  |
+| Anonymous submission `prepared_message` |    1024 | Decoded bytes; the server rejects larger values              |
 
 - These are different objects and limits.
 - Before issuance, the browser preflights the exact response plaintext UTF-8 length plus the 16-byte tag; the server rejects oversized response ciphertext.
+- Registration accepts at most 32 initial `vault_objects`.
 
 - Submission: `{review_id,issuer_key_id,prepared_message,signature,enc,ciphertext}`; `enc` is 32 bytes.
 - Verify the prepared authorization and extract serial. `token_hash = SHA256(E('token',review_id,issuer_key_id,serial))`. `submission_hash = SHA256(E('submission',review_id,issuer_key_id,prepared_message,signature,enc,ciphertext))`.

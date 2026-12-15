@@ -47,7 +47,7 @@
 - Upstream projects maintain third-party service code. This project maintains
   its integration, version pins, and necessary customizations; operators remain
   responsible for deployment security, updates, and backups.
-- This is unreleased: target only the current stack, formats, and schema;
+- v0.1.0 is released. Target only the current stack, formats, and schema;
   database upgrades are unsupported. Keep schema initialization and versioning as needed.
 
 ## Documentation
