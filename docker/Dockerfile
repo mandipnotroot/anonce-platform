@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-FROM node:26.14.0-alpine3.24 AS browser
+FROM node:26.15.0-alpine3.25 AS browser
 WORKDIR /src
 COPY package*.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY web ./web
 COPY scripts ./scripts
 RUN npm run build
 
-FROM golang:1.27.4-alpine3.23 AS server
+FROM golang:1.27.5-alpine3.25 AS server
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /out/anonce ./cmd/anonce

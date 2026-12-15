@@ -12,6 +12,12 @@
 - Code of conduct, issue forms, and a pull request template covering Conventional
   Commits, verification evidence, and synthetic-data-only reporting.
 
+### Changed
+
+- Align the Dockerfile, CI, and Compose toolchain and base images: Go 1.27.5,
+  Node 26.15.0, `golang:1.27.5-alpine3.25`, `node:26.15.0-alpine3.25`, and
+  `postgres:19.0-alpine3.25`.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added
