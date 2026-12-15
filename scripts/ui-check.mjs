@@ -255,9 +255,10 @@ try {
         );
         assert.equal(
           await capturePage.evaluate(() => {
-            const nav = document
-              .querySelector(".site-header nav")
-              .getBoundingClientRect();
+            const navigation = document.querySelector(".site-header nav");
+            // Signed-out pages have no workspace navigation.
+            if (!navigation) return true;
+            const nav = navigation.getBoundingClientRect();
             const header = document
               .querySelector(".site-header")
               .getBoundingClientRect();
@@ -537,10 +538,12 @@ try {
           ),
       );
   assert.equal(await requiredLabelsAreMarked(), true);
-  assert.ok(
+  assert.equal(
     await page.locator(".site-header nav").count(),
-    "reference-style centered navigation missing",
+    0,
+    "signed-out pages do not offer workspace navigation",
   );
+  assert.equal(await page.title(), "Sign in · Anonce");
   assert.equal(
     await page.locator(".side,.mobile-head").count(),
     0,
@@ -580,6 +583,11 @@ try {
   await page.locator("#saved").check();
   await page.getByRole("button", { name: "Continue to Anonce" }).click();
   await page.getByRole("heading", { name: "Overview" }).waitFor();
+  assert.equal(
+    await page.locator(".site-header nav a").count(),
+    3,
+    "signed-in workspace navigation missing",
+  );
   await page.evaluate(() => {
     location.hash = "#/orgs";
   });
@@ -1014,13 +1022,13 @@ try {
     "closed badge text contrasts with fill",
   );
   await page.getByRole("link", { name: "Responses", exact: true }).waitFor();
-  await page.getByRole("link", { name: "Build", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Questions", exact: true }).waitFor();
   assert.equal(
     await page
-      .getByRole("button", { name: "Publish review", exact: true })
+      .getByRole("button", { name: /^(Publish|Close) review$/ })
       .count(),
     0,
-    "published reviews cannot be published again",
+    "closed reviews cannot be published or closed again",
   );
   assert.equal(
     await page.getByRole("button", { name: "Share", exact: true }).count(),
@@ -1037,6 +1045,18 @@ try {
     "review UI must not expose content keys in links",
   );
   await captures("results");
+  await page.getByRole("link", { name: "Questions", exact: true }).click();
+  await page.getByText(/Questions cannot be changed after/).waitFor();
+  assert.equal(
+    await page.locator("#edit-review").count(),
+    0,
+    "published and closed reviews show questions without an editor",
+  );
+  assert.equal(
+    await page.getByText("What should change?", { exact: true }).count(),
+    1,
+  );
+  await captures("review-questions");
   await page.evaluate(async () => {
     const api = await import("/app.js");
     api.setMockLimits({
@@ -1091,6 +1111,36 @@ try {
     await page.getByRole("button", { name: "Add question" }).isDisabled(),
     true,
   );
+  assert.equal(
+    await page
+      .locator('[name="qtext"]')
+      .last()
+      .evaluate(
+        (input) => input === document.activeElement && input.labels.length,
+      ),
+    1,
+    "a new question receives focus and has a linked label",
+  );
+  assert.equal(await requiredLabelsAreMarked(), true);
+  // Click the icon itself, which is where pointer users land.
+  await page.locator("[data-remove] .icon").last().click();
+  assert.equal(await page.locator("#questions .question").count(), 1);
+  await page.getByRole("button", { name: "Add question" }).click();
+  const choiceType = page.locator('[name="qtype"]').last();
+  const choices = page.locator('[name="qoptions"]').last();
+  assert.equal(await choices.isVisible(), false, "text questions hide choices");
+  await choiceType.selectOption("single");
+  await choices.fill("Only one");
+  assert.equal(
+    await choices.evaluate((input) => input.validationMessage),
+    "Add at least two choices, one per line.",
+  );
+  await choiceType.selectOption("text");
+  assert.equal(
+    await choices.evaluate((input) => input.validity.valid),
+    true,
+    "hidden choices do not block submission",
+  );
   await page.locator('[name="qtext"]').last().fill("Anything else?");
   await page.locator('[name="maxResponses"]').fill("3");
   await page.locator('[name="opensAt"]').fill("2026-12-01T09:00");
@@ -1125,6 +1175,11 @@ try {
     saved.updates[1].questions.map((q) => q.text),
     ["What would help?", "Anything else?"],
   );
+  assert.deepEqual(
+    saved.updates[1].questions.map((q) => q.options),
+    [[], []],
+    "text questions never submit leftover choices",
+  );
   assert.equal(
     saved.updates[1].opensAt,
     new Date("2026-12-01T09:00").toISOString(),
@@ -1141,6 +1196,11 @@ try {
   await page.locator('[name="qtext"]').first().fill("What would help?");
   await page.getByRole("button", { name: "Preview" }).click();
   await page.getByText("What would help?", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Publish review" }).click();
+  await page
+    .locator("#toast-region")
+    .getByText(/Save your draft first/)
+    .waitFor();
   await page.getByRole("button", { name: "Save draft" }).click();
   await page
     .locator("#toast-region")
@@ -1158,6 +1218,11 @@ try {
   await page
     .getByRole("heading", { name: "Response accepted", exact: true })
     .waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "receipt-heading",
+    "focus moves to the receipt when the form is replaced",
+  );
   assert.equal(
     await page
       .getByText("Acceptance time unavailable", { exact: true })

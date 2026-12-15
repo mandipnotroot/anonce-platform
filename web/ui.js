@@ -229,7 +229,7 @@ function receiptHTML(receipt) {
     acceptedAt === "Acceptance time unavailable"
       ? esc(acceptedAt)
       : `Accepted <time>${esc(acceptedAt)}</time>`;
-  return `<section class="notice receipt-notice" aria-labelledby="receipt-heading"><h2 id="receipt-heading">Response accepted</h2><p class="receipt-status" role="status">Receipt signature verified</p><p>${acceptedTime}</p><p>Your response was accepted. The signed receipt confirms acceptance, not what your response said.</p></section>`;
+  return `<section class="notice receipt-notice" aria-labelledby="receipt-heading"><h2 id="receipt-heading" tabindex="-1">Response accepted</h2><p class="receipt-status" role="status">Receipt signature verified</p><p>${acceptedTime}</p><p>Your response was accepted. The signed receipt confirms acceptance, not what your response said.</p><a class="button secondary" href="#/">Back to overview</a></section>`;
 }
 function icon(name) {
   return `<img class="icon" src="./assets/icons/${name}.svg" alt="" aria-hidden="true">`;
@@ -249,14 +249,15 @@ function setButtonText(control, text) {
 }
 function frame(body, title = "Workspace") {
   root.setAttribute("aria-busy", "false");
+  document.title = `${title} · Anonce`;
   const sourceURL = esc(api.getSourceURL());
   const sourceLink = `<a class="source-link" href="${sourceURL}" target="_blank" rel="noopener noreferrer">${icon("arrow-up-right")} Source code</a>`;
   const active = path()[0];
   const workspaceLabel =
     session && currentOrg
-      ? `<div class="workspace-label" aria-label="Current workspace: ${esc(currentOrg.name || "Organization")}"><span class="workspace-icon">${icon("building-2")}</span><strong>${esc(currentOrg.name || "Organization")}</strong></div>`
+      ? `<div class="workspace-label" title="${esc(currentOrg.name || "Organization")}" aria-label="Current workspace: ${esc(currentOrg.name || "Organization")}"><span class="workspace-icon">${icon("building-2")}</span><strong>${esc(currentOrg.name || "Organization")}</strong></div>`
       : "";
-  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><div class="shell"><header class="site-header"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${workspaceLabel}<nav class="nav" aria-label="Workspace"><a href="#/" aria-label="Overview" ${!active ? 'aria-current="page"' : ""} class="${!active ? "active" : ""}"><span class="nav-item">${icon("house")}<span>Overview</span></span></a><a href="#/orgs" aria-label="Organizations" ${active === "orgs" ? 'aria-current="page"' : ""} class="${active === "orgs" ? "active" : ""}"><span class="nav-item">${icon("building-2")}<span>Organizations</span></span></a><a href="#/account" aria-label="Account and recovery" ${active === "account" ? 'aria-current="page"' : ""} class="${active === "account" ? "active" : ""}"><span class="nav-item">${icon("user-round")}<span class="nav-label"><span>Account</span><span class="nav-detail">&amp; recovery</span></span></span></a></nav><div class="header-account">${session ? esc(session.email || "Member") : '<a href="#/login">Sign in</a>'}</div></header><main class="main" id="main-content" tabindex="-1"><div class="content">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p>${sourceLink}</footer></div>`;
+  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><div class="shell"><header class="site-header"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${workspaceLabel}${session ? `<nav class="nav" aria-label="Workspace"><a href="#/" aria-label="Overview" ${!active ? 'aria-current="page"' : ""} class="${!active ? "active" : ""}"><span class="nav-item">${icon("house")}<span>Overview</span></span></a><a href="#/orgs" aria-label="Organizations" ${active === "orgs" ? 'aria-current="page"' : ""} class="${active === "orgs" ? "active" : ""}"><span class="nav-item">${icon("building-2")}<span>Organizations</span></span></a><a href="#/account" aria-label="Account and recovery" ${active === "account" ? 'aria-current="page"' : ""} class="${active === "account" ? "active" : ""}"><span class="nav-item">${icon("user-round")}<span class="nav-label"><span>Account</span><span class="nav-detail">&amp; recovery</span></span></span></a></nav>` : ""}<div class="header-account">${session ? esc(session.email || "Member") : active === "register" || active === "recover" ? '<a href="#/login">Sign in</a>' : '<a href="#/register">Create account</a>'}</div></header><main class="main" id="main-content" tabindex="-1"><div class="content">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p>${sourceLink}</footer></div>`;
   if (session?.scope !== "full")
     root
       .querySelectorAll('.nav a[href="#/"], .nav a[href="#/orgs"]')
@@ -268,7 +269,22 @@ function frame(body, title = "Workspace") {
     main.focus();
     main.scrollIntoView({ block: "start" });
   });
-  root.querySelectorAll("label:not([for])").forEach((label) => {
+  root.querySelector("[data-retry]")?.addEventListener("click", load);
+  enhanceFields();
+  const currentRouteHash = routeHash();
+  if (currentRouteHash !== lastFocusedRouteHash) {
+    lastFocusedRouteHash = currentRouteHash;
+    const main = root.querySelector("#main-content");
+    const heading = main.querySelector("h1");
+    if (heading) heading.tabIndex = -1;
+    (heading || main).focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
+// Associate labels with controls and mark required fields. Also used for
+// markup inserted after the initial page render, such as new questions.
+function enhanceFields(scope = root) {
+  scope.querySelectorAll("label:not([for])").forEach((label) => {
     if (label.querySelector("input,select,textarea")) return;
     const control = label.nextElementSibling?.matches("input,select,textarea")
       ? label.nextElementSibling
@@ -278,7 +294,7 @@ function frame(body, title = "Workspace") {
       control.id = `field-${Math.random().toString(36).slice(2)}`;
     label.htmlFor = control.id;
   });
-  root.querySelectorAll(".field label").forEach((label) => {
+  scope.querySelectorAll(".field label").forEach((label) => {
     if (!label.control?.required || label.querySelector(".required-indicator"))
       return;
     const marker = document.createElement("span");
@@ -291,20 +307,28 @@ function frame(body, title = "Workspace") {
     accessibleMarker.textContent = " required";
     label.appendChild(accessibleMarker);
   });
-  const currentRouteHash = routeHash();
-  if (currentRouteHash !== lastFocusedRouteHash) {
-    lastFocusedRouteHash = currentRouteHash;
-    const main = root.querySelector("#main-content");
-    const heading = main.querySelector("h1");
-    if (heading) heading.tabIndex = -1;
-    (heading || main).focus({ preventScroll: true });
-  }
 }
+// Keep a toggle's expanded state in sync with the form it shows or hides.
+function bindDisclosure(toggleSelector, areaSelector) {
+  const toggle = document.querySelector(toggleSelector);
+  const area = document.querySelector(areaSelector);
+  if (!toggle || !area) return;
+  toggle.setAttribute("aria-controls", area.id);
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.addEventListener("click", () => {
+    const opening = area.classList.contains("hidden");
+    area.classList.toggle("hidden");
+    toggle.setAttribute("aria-expanded", String(opening));
+    if (opening) area.querySelector("input,select,textarea")?.focus();
+  });
+}
+const retryAction =
+  '<button class="button secondary" type="button" data-retry data-icon="rotate-cw">Try again</button>';
 function head(title, sub, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p class="subtitle">${esc(sub)}</p>` : ""}</div>${action}</div>`;
 }
 function headWithBadge(title, badge, detail, action = "") {
-  return `<div class="page-head"><div><h1>${esc(title)}</h1><p class="subtitle">${badge} ${esc(detail)}</p></div>${action}</div>`;
+  return `<div class="page-head"><div><h1>${esc(title)}</h1><p class="subtitle head-meta">${badge} <span>${esc(detail)}</span></p></div>${action}</div>`;
 }
 function statusBadge(value) {
   const status = String(value || "active").toLowerCase();
@@ -409,6 +433,8 @@ async function load() {
       emptyCard(
         "Unsupported response link",
         "Open this review from your signed-in dashboard instead.",
+        button("Go to overview", ""),
+        "triangle-alert",
       ),
       "Respond",
     );
@@ -485,27 +511,32 @@ async function load() {
   const p = path();
   if (p[0] === "invite" && p[1]) {
     frame(
-      `${head("You’re invited", "")}<section class="card form-card"><button class="button" id="accept-invite">Accept invitation</button></section>`,
+      `${head("You’re invited", "Accepting adds your account to the organization that shared this link.")}<section class="card form-card"><p class="member-help">Accept only if you recognize who sent you the invitation.</p><button class="button" id="accept-invite">Accept invitation</button></section>`,
       "Invitation",
     );
-    document.querySelector("#accept-invite").onclick = async () => {
+    document.querySelector("#accept-invite").onclick = async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      setButtonText(button, "Accepting…");
       try {
         await api.acceptInvite({ token: p[1] });
+        toast("Invitation accepted.", "success");
         go("/orgs");
-        load();
       } catch (e) {
         toast(say(e));
+        button.disabled = false;
+        setButtonText(button, "Accept invitation");
       }
     };
     return;
   }
   if (p[0] === "account") return renderAccount();
-  if (p[0] === "orgs") return renderOrgs();
+  if (p[0] === "orgs" && !organizationError) return renderOrgs();
   if (p[0] === "review" && p[1]) return renderReview(p[1], p[2], isCurrentLoad);
   if (organizationError) {
     frame(
-      `${head("Organizations unavailable", "We couldn’t load your organizations. Try again shortly.")}`,
-      "Overview",
+      `${head("Organizations unavailable", "We couldn’t load your organizations. Try again shortly.")}${retryAction}`,
+      p[0] === "orgs" ? "Organizations" : "Overview",
     );
     toast(organizationError);
     return;
@@ -514,8 +545,8 @@ async function load() {
     const hasMemberships = orgs.length > 0;
     frame(
       hasMemberships
-        ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open workspaces. Check membership status or contact an organization owner.", button("View membership status", "orgs"))}`
-        : `${head("Get started", "Create an organization, then invite people who can review responses.")}${emptyCard("No organization yet", "", button("Create organization", "orgs"))}`,
+        ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open workspaces. Check membership status or contact an organization owner.", button("View membership status", "orgs"), "clock-3")}`
+        : `${head("Get started", "Create an organization, then invite people who can review responses.")}${emptyCard("No organization yet", "Organizations keep reviews, members, and roles together.", button("Create organization", "orgs"), "building-2")}`,
       "Overview",
     );
     return;
@@ -528,7 +559,7 @@ async function load() {
   if (!isCurrentLoad() || currentOrg?.id !== orgId) return;
   if (reviewResult.status === "rejected") {
     frame(
-      `${head("Reviews unavailable", "We couldn’t load reviews. Try again shortly.")}`,
+      `${head("Reviews unavailable", "We couldn’t load reviews. Try again shortly.")}${retryAction}`,
       "Overview",
     );
     toast(say(reviewResult.reason));
@@ -556,14 +587,14 @@ function formatReceiptTime(value) {
     ? `Unix time ${value}`
     : date.toLocaleString();
 }
-function emptyCard(t, d, act = "") {
-  return `<section class="card empty"><strong>${esc(t)}</strong>${d ? esc(d) : ""}${act ? `<div class="empty-action">${act}</div>` : ""}</section>`;
+function emptyCard(t, d, act = "", iconName = "inbox") {
+  return `<section class="card empty"><span class="empty-icon">${icon(iconName)}</span><strong>${esc(t)}</strong>${d ? `<p>${esc(d)}</p>` : ""}${act ? `<div class="empty-action">${act}</div>` : ""}</section>`;
 }
 function formError(roleAlert = false) {
   return `<p class="form-error"${roleAlert ? ' role="alert"' : ""}></p>`;
 }
 function reviewQuestionEditor(maxQuestionLabelBytes, questions = []) {
-  return `<div class="section-row"><h2 class="section-title">Questions</h2><button type="button" class="button secondary small" id="add-question">Add question</button></div><p id="question-limit" class="help" aria-live="polite"></p><div id="questions">${questions.map((question) => questionHTML(question, maxQuestionLabelBytes)).join("")}</div>`;
+  return `<div class="section-row"><h2 class="section-title">Questions</h2><p id="question-limit" class="help" aria-live="polite"></p></div><div id="questions">${questions.map((question) => questionHTML(question, maxQuestionLabelBytes)).join("")}</div><button type="button" class="button secondary add-question" id="add-question" data-icon="plus">Add question</button>`;
 }
 function reviewFields({
   descriptionLimit,
@@ -577,14 +608,14 @@ function renderHome() {
   const creatorReviews = reviews.filter(isReviewOwner);
   const canCreate = canCreateReviews(currentOrg);
   frame(
-    `${head("Overview", "", canCreate ? button("New review", "review/new", "", "plus") : "")}${renderPendingResponses()}${canCreate ? `<div class="stat-grid"><div class="card stat"><div class="stat-label">Your reviews shown</div><div class="stat-value">${creatorReviews.length}</div></div><div class="card stat"><div class="stat-label">Accepted responses</div><div class="stat-value">${aggregateCount("accepted_count", creatorReviews)}</div></div><div class="card stat"><div class="stat-label">Issued authorizations</div><div class="stat-value">${aggregateCount("issued_count", creatorReviews)}</div></div></div>` : ""}<div class="section-row"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Your reviews" : "Reviews to respond to"}</h2><a class="top-link" href="#/orgs">Organizations</a></div>${
+    `${head("Overview", "", canCreate ? button("New review", "review/new", "", "plus") : "")}${renderPendingResponses()}${canCreate ? `<div class="stat-grid"><div class="card stat"><div class="stat-label">Your reviews shown</div><div class="stat-value">${creatorReviews.length}</div></div><div class="card stat"><div class="stat-label">Accepted responses</div><div class="stat-value">${aggregateCount("accepted_count", creatorReviews)}</div></div><div class="card stat"><div class="stat-label">Issued authorizations</div><div class="stat-value">${aggregateCount("issued_count", creatorReviews)}</div></div></div>` : ""}<div class="section-row"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Reviews" : "Reviews to respond to"}</h2></div>${
       reviews.length
         ? `<div class="review-list">${reviews
             .map((r) => {
               const mine = isReviewOwner(r);
               const metrics =
                 mine && r.contentState !== "locked"
-                  ? ` <span aria-label="Accepted responses">${countText(r.accepted_count)} accepted</span> <span aria-label="Issued authorizations">${countText(r.issued_count)} issued</span>`
+                  ? `<span>${countText(r.accepted_count)} accepted</span><span>${countText(r.issued_count)} issued</span>`
                   : "";
               const completion =
                 r.completedOnThisBrowser === true
@@ -595,7 +626,9 @@ function renderHome() {
                   ? "Review content is unavailable on this browser."
                   : r.contentState === "corrupt"
                     ? "Review content could not be verified."
-                    : completion;
+                    : r.status === "published"
+                      ? completion
+                      : "";
               const respond =
                 r.status === "published" &&
                 r.contentState !== "locked" &&
@@ -606,7 +639,7 @@ function renderHome() {
                       "secondary small",
                     )
                   : "";
-              return `<article class="card review-row"><div class="review-info"><strong>${esc(r.contentState === "locked" || r.contentState === "corrupt" ? "Encrypted review" : r.title || "Untitled review")}</strong><small>${statusBadge(r.status)}${mine ? metrics : ""} ${esc(detail)}</small></div>${mine ? button("Manage", `review/${encodeURIComponent(r.id)}`, "secondary small") : ""}${respond}</article>`;
+              return `<article class="card review-row"><div class="review-info"><strong>${esc(r.contentState === "locked" || r.contentState === "corrupt" ? "Encrypted review" : r.title || "Untitled review")}</strong><small class="review-meta">${statusBadge(r.status)}${mine ? metrics : ""}${detail ? `<span>${esc(detail)}</span>` : ""}</small></div>${mine ? button("Manage", `review/${encodeURIComponent(r.id)}/${r.status === "draft" ? "edit" : "results"}`, "secondary small") : ""}${respond}</article>`;
             })
             .join(
               "",
@@ -614,7 +647,7 @@ function renderHome() {
         : emptyCard(
             canCreate ? "Nothing here yet" : "No open reviews",
             canCreate
-              ? ""
+              ? "Write a few questions, then publish them to your organization."
               : "Open reviews will appear here when your organization shares them.",
             canCreate ? button("Create your first review", "review/new") : "",
           )
@@ -695,7 +728,7 @@ function isReviewOwner(r) {
 function renderPendingResponses() {
   if (pendingResponses === null) return "";
   if (!pendingResponses.length) return "";
-  return `<section class="section-row"><h2 class="section-title">Responses to finish</h2></section><div class="review-list">${pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Submission still processing</small></div><button class="button secondary small" data-pending="${esc(item.pendingId)}">Check status</button></article>`).join("")}</div>`;
+  return `<section class="pending-section"><h2 class="section-title">Responses to finish</h2><div class="review-list">${pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Submission still processing</small></div><button class="button secondary small" data-pending="${esc(item.pendingId)}">Check status</button></article>`).join("")}</div></section>`;
 }
 async function resumePending(pendingId, button) {
   const old = button.textContent;
@@ -737,9 +770,25 @@ function renderAuth(mode, intent = "") {
     mode === "recover"
       ? `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"></div><div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div><div class="field"><label for="password">New password</label><input id="password" name="newPassword" type="password" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit">Recover account</button></form>`
       : `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="you@organization.org"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required autocomplete="${mode === "register" ? "new-password" : "current-password"}">${mode === "register" ? '<p class="help">At least 12 characters.</p>' : ""}</div>${formError()}<button class="button" type="submit">${mode === "register" ? "Create account" : "Sign in"}</button></form>`;
+  const guidance =
+    intent === "respond"
+      ? "<p>Sign in to continue to this response form.</p>"
+      : intent === "invite"
+        ? "<p>Sign in to accept your invitation.</p>"
+        : mode === "register"
+          ? "<p>Next, you will save a 12-word recovery phrase. You need it if you forget your password.</p>"
+          : mode === "recover"
+            ? "<p>Use your 12-word phrase to set a new password. You will then get a new phrase to save.</p>"
+            : "<p>Sign in to your workspace.</p>";
+  const alternatives =
+    mode === "register"
+      ? `<p class="help">Already have an account? <a href="${authHref("login")}">Sign in</a></p>`
+      : mode === "recover"
+        ? `<p class="help">Remember your password? <a href="${authHref("login")}">Sign in</a></p>`
+        : `<p class="help">New to Anonce? <a href="${authHref("register")}">Create an account</a></p><p class="help">Forgot your password? <a href="${authHref("recover")}">Recover your account</a></p>`;
   frame(
-    `<div class="auth-wrap"><section class="card auth-card">${words ? `<p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1><p>Write these 12 words down somewhere private. You cannot view them again.</p><div class="alert"><strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.</div>${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label><button id="continue" class="button" disabled>Continue to Anonce</button>` : `<h1>${title}</h1>${intent === "respond" ? "<p>Sign in to continue to this response form.</p>" : intent === "invite" ? "<p>Sign in to accept your invitation.</p>" : ""}${body}<div class="divider"></div><p class="help">${mode === "register" ? `Already have an account? <a href="${authHref("login")}">Sign in</a>` : `New to Anonce? <a href="${authHref("register")}">Create an account</a> or <a href="${authHref("recover")}">recover your account</a>`}</p>`}</section></div>`,
-    title,
+    `<div class="auth-wrap"><section class="card auth-card">${words ? `<p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1><p>Write these 12 words down somewhere private. You cannot view them again.</p><div class="alert"><strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.</div>${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label><button id="continue" class="button" disabled>Continue to Anonce</button>` : `<h1>${title}</h1>${guidance}${body}<div class="divider"></div><div class="auth-links">${alternatives}</div>`}</section></div>`,
+    words ? "Save your recovery phrase" : mode === "login" ? "Sign in" : title,
   );
   if (words) {
     bindRecoveryPhraseTools(words);
@@ -797,7 +846,7 @@ function renderOrgs() {
   const roleOptions = (includeAdmin) =>
     `${includeAdmin ? '<option value="admin">Admin</option>' : ""}<option value="reviewer">Reviewer</option><option value="respondent">Respondent</option>`;
   frame(
-    `${head("Organizations", "", `<button class="button" id="new-org">${icon("plus")} New organization</button>`)}<div class="card org-list">${orgs.length ? orgs.map((o) => `<div class="review-row org-row"><div class="avatar org-avatar">${icon("building-2")}</div><div class="review-info org-info"><strong>${esc(o.name)}</strong><div class="org-meta"><span class="org-role">${esc(o.role || "Member")}</span>${statusBadge(o.status || "active")}</div></div><button class="button secondary org-open" data-org="${esc(o.id)}">${icon("arrow-right")} Open</button></div>`).join("") : emptyCard("No organizations yet", "")}</div><div id="org-form" class="card form-card hidden org-form-spaced"><form id="create-org"><div class="field"><label for="orgname">Organization name</label><input id="orgname" name="name" required maxlength="100"></div>${formError()}<button class="button" type="submit">Create organization</button></form></div>${currentOrg && canManage ? `${membersHeading}<div id="add-area" class="card form-card hidden"><form id="add-member"><div class="inline"><div class="field"><label for="member-email">Member email</label><input id="member-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="person@organization.org"></div><div class="field"><label for="member-role">Role</label><select id="member-role" name="role">${roleOptions(currentOrg.role === "owner")}</select></div></div>${formError()}<button class="button" type="submit">${icon("user-plus")} Add member</button><p class="help">This adds an existing account immediately. New members can register first or join with an invite link.</p></form></div><div id="invite-area" class="card form-card hidden"><form id="invite"><div class="inline"><div class="field"><label for="invite-role">Role</label><select id="invite-role" name="role"><option value="reviewer">Reviewer</option><option value="respondent">Respondent</option></select></div><div class="field"><label for="invite-expires">Invite expires</label><input id="invite-expires" name="expiresAt" type="datetime-local" required></div></div>${formError()}<button class="button" type="submit">${icon("link-2")} Create invite</button><div id="invite-result"></div></form></div><div id="member-area" class="card empty">Loading membership…</div>` : ""}`,
+    `${head("Organizations", "", orgs.length ? `<button class="button" id="new-org">${icon("plus")} New organization</button>` : "")}<div id="org-form" class="card form-card${orgs.length ? " hidden" : ""}"><h2 class="section-title">${orgs.length ? "New organization" : "Create your first organization"}</h2><form id="create-org" class="form-spaced"><div class="field"><label for="orgname">Organization name</label><input id="orgname" name="name" required maxlength="100"><p class="help">Members see this name.</p></div>${formError()}<button class="button" type="submit">Create organization</button></form></div>${orgs.length ? `<div class="card org-list">${orgs.map((o) => `<div class="review-row org-row${o.id === currentOrg?.id ? " is-current" : ""}"><div class="avatar org-avatar">${icon("building-2")}</div><div class="review-info org-info"><strong>${esc(o.name)}</strong><div class="org-meta"><span class="org-role">${esc(o.role || "Member")}</span>${statusBadge(o.status || "active")}</div></div><button class="button secondary org-open" data-org="${esc(o.id)}" aria-pressed="${o.id === currentOrg?.id}" aria-label="${o.id === currentOrg?.id ? "Current workspace" : "Open"}: ${esc(o.name)}">${o.id === currentOrg?.id ? `${icon("check")} Current` : `${icon("arrow-right")} Open`}</button></div>`).join("")}</div>` : ""}${currentOrg && canManage ? `${membersHeading}<div id="add-area" class="card form-card hidden"><form id="add-member"><div class="inline"><div class="field"><label for="member-email">Member email</label><input id="member-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="person@organization.org"></div><div class="field"><label for="member-role">Role</label><select id="member-role" name="role">${roleOptions(currentOrg.role === "owner")}</select></div></div>${formError()}<button class="button" type="submit">${icon("user-plus")} Add member</button><p class="help">This adds an existing account immediately. New members can register first or join with an invite link.</p></form></div><div id="invite-area" class="card form-card hidden"><form id="invite"><div class="inline"><div class="field"><label for="invite-role">Role</label><select id="invite-role" name="role"><option value="reviewer">Reviewer</option><option value="respondent">Respondent</option></select></div><div class="field"><label for="invite-expires">Invite expires</label><input id="invite-expires" name="expiresAt" type="datetime-local" value="${dt(Date.now() + 7 * 86400000)}" required><p class="help">Up to 30 days from now.</p></div></div>${formError()}<button class="button" type="submit">${icon("link-2")} Create invite</button><div id="invite-result"></div></form></div><div id="member-area" class="card empty">Loading membership…</div>` : ""}`,
     "Organizations",
   );
   document.querySelectorAll("[data-org]").forEach((button) => {
@@ -806,8 +855,7 @@ function renderOrgs() {
     )
       button.hidden = true;
   });
-  document.querySelector("#new-org").onclick = () =>
-    document.querySelector("#org-form").classList.toggle("hidden");
+  bindDisclosure("#new-org", "#org-form");
   document.querySelector("#create-org") &&
     bind("#create-org", async (fd) => {
       await api.createOrganization({ name: fd.get("name") });
@@ -822,21 +870,15 @@ function renderOrgs() {
         currentOrg = selected;
         resetOrganizationView();
         renderOrgs();
+        // Rendering replaces the pressed button; keep keyboard focus in place.
+        [...document.querySelectorAll("[data-org]")]
+          .find((button) => button.dataset.org === selected.id)
+          ?.focus();
       }),
   );
   if (currentOrg && canManage) {
-    document.querySelector("#add-toggle")?.addEventListener("click", () => {
-      const area = document.querySelector("#add-area");
-      const opening = area.classList.contains("hidden");
-      area.classList.toggle("hidden");
-      if (opening) area.querySelector("input,select,textarea")?.focus();
-    });
-    document.querySelector("#invite-toggle")?.addEventListener("click", () => {
-      const area = document.querySelector("#invite-area");
-      const opening = area.classList.contains("hidden");
-      area.classList.toggle("hidden");
-      if (opening) area.querySelector("input,select,textarea")?.focus();
-    });
+    bindDisclosure("#add-toggle", "#add-area");
+    bindDisclosure("#invite-toggle", "#invite-area");
     bind("#add-member", async (fd) => {
       await api.addMember({
         orgId: currentOrg.id,
@@ -890,7 +932,7 @@ async function loadMembers() {
             const editableRole =
               owner && memberRole !== "owner" && memberStatus === "approved";
             const canRevoke = manageable && memberStatus !== "revoked";
-            return `<tr><td data-label="Email"><span class="member-email">${icon("mail")}<span>${esc(m.email || "Email unavailable")}</span></span></td><td data-label="Role">${editableRole ? `<label class="sr-only" for="role-${esc(memberId)}">Role for ${esc(m.email || "member")}</label><select id="role-${esc(memberId)}" data-role="${esc(memberId)}" aria-label="Role for ${esc(m.email || "member")}">${owner ? `<option value="admin" ${memberRole === "admin" ? "selected" : ""}>Admin</option>` : ""}<option value="reviewer" ${memberRole === "reviewer" ? "selected" : ""}>Reviewer</option><option value="respondent" ${memberRole === "respondent" ? "selected" : ""}>Respondent</option></select>` : esc(m.role || "Member")}</td><td data-label="Status">${statusBadge(memberStatus)}</td>${owner || admin ? `<td class="member-actions" data-label="Actions">${manageable && memberStatus === "pending" ? `<button class="icon-btn" data-approve="${esc(memberId)}" aria-label="Approve ${esc(m.email || "member")}" title="Approve">${icon("check")}</button>` : ""}${canRevoke ? `<button class="icon-btn danger-icon" data-revoke="${esc(memberId)}" aria-label="Revoke ${esc(m.email || "member")}" title="Revoke">${icon("trash-2")}</button>` : ""}</td>` : ""}</tr>`;
+            return `<tr><td data-label="Email"><span class="member-email">${icon("mail")}<span>${esc(m.email || "Email unavailable")}</span></span></td><td data-label="Role">${editableRole ? `<label class="sr-only" for="role-${esc(memberId)}">Role for ${esc(m.email || "member")}</label><select id="role-${esc(memberId)}" data-role="${esc(memberId)}" aria-label="Role for ${esc(m.email || "member")}">${owner ? `<option value="admin" ${memberRole === "admin" ? "selected" : ""}>Admin</option>` : ""}<option value="reviewer" ${memberRole === "reviewer" ? "selected" : ""}>Reviewer</option><option value="respondent" ${memberRole === "respondent" ? "selected" : ""}>Respondent</option></select>` : `<span class="member-role">${esc(m.role || "Member")}</span>`}</td><td data-label="Status">${statusBadge(memberStatus)}</td>${owner || admin ? `<td class="member-actions" data-label="Actions">${manageable && memberStatus === "pending" ? `<button class="icon-btn" data-approve="${esc(memberId)}" aria-label="Approve ${esc(m.email || "member")}" title="Approve">${icon("check")}</button>` : ""}${canRevoke ? `<button class="icon-btn danger-icon" data-revoke="${esc(memberId)}" aria-label="Revoke ${esc(m.email || "member")}" title="Revoke">${icon("trash-2")}</button>` : ""}</td>` : ""}</tr>`;
           })
           .join("")}</tbody></table></div>`
       : emptyCard("No members yet", "");
@@ -949,7 +991,7 @@ async function loadMembers() {
 }
 async function renderAccount() {
   frame(
-    `${head("Account & recovery", "")}<section class="card form-card"><h2 class="section-title">Change password</h2><form id="password" class="form-spaced"><div class="field"><label>Current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div><div class="field"><label>New password</label><input type="password" name="newPassword" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit">Update password</button></form><div class="divider"></div><h2 class="section-title">Recovery phrase</h2><p class="subtitle">Replacing it disables your old phrase.</p><form id="rotate" class="form-spaced"><div class="field"><label>Confirm with current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div>${formError()}<button class="button secondary" type="submit">Rotate recovery phrase</button></form><div id="new-phrase"></div><div class="divider"></div><button id="logout" class="button ghost">Sign out</button></section>`,
+    `${head("Account & recovery", session.email ? `Signed in as ${session.email}` : "")}<section class="card form-card"><h2 class="section-title">Change password</h2><form id="password" class="form-spaced"><div class="field"><label>Current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div><div class="field"><label>New password</label><input type="password" name="newPassword" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit">Update password</button></form></section><section class="card form-card"><h2 class="section-title">Recovery phrase</h2><p class="subtitle">Replacing it disables your old phrase.</p><form id="rotate" class="form-spaced"><div class="field"><label>Confirm with current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div>${formError()}<button class="button secondary" type="submit">Rotate recovery phrase</button></form><div id="new-phrase"></div></section><section class="card form-card account-row"><div><h2 class="section-title">Sign out</h2><p class="subtitle">You will need your password to sign in again.</p></div><button id="logout" class="button secondary">Sign out</button></section>`,
     "Account",
   );
   bind("#password", async (fd) => {
@@ -1015,50 +1057,88 @@ async function renderAccount() {
   };
 }
 function readReviewQuestions() {
-  return [...document.querySelectorAll(".question")].map((question) => ({
-    text: question.querySelector("[name=qtext]").value,
-    type: question.querySelector("[name=qtype]").value,
-    required: question.querySelector("[name=qrequired]").checked,
-    options: question
-      .querySelector("[name=qoptions]")
-      .value.split("\n")
-      .map((option) => option.trim())
-      .filter(Boolean),
-  }));
+  return [...document.querySelectorAll(".question")].map((question) => {
+    const type = question.querySelector("[name=qtype]").value;
+    return {
+      text: question.querySelector("[name=qtext]").value,
+      type,
+      required: question.querySelector("[name=qrequired]").checked,
+      // Text questions have no choices. Choices typed before switching type
+      // stay in the hidden field in case the author switches back.
+      options:
+        type === "text"
+          ? []
+          : question
+              .querySelector("[name=qoptions]")
+              .value.split("\n")
+              .map((option) => option.trim())
+              .filter(Boolean),
+    };
+  });
+}
+function syncQuestionChoices(question) {
+  const isChoice = question.querySelector("[name=qtype]").value !== "text";
+  const choices = question.querySelector("[name=qoptions]");
+  question.querySelector("[data-choices]").hidden = !isChoice;
+  const count = choices.value
+    .split("\n")
+    .filter((option) => option.trim()).length;
+  choices.setCustomValidity(
+    isChoice && count < 2 ? "Add at least two choices, one per line." : "",
+  );
 }
 function bindQuestionControls(limits) {
+  const list = document.querySelector("#questions");
   const addButton = document.querySelector("#add-question");
-  const updateCount = () => {
-    const count = document.querySelectorAll("#questions .question").length;
-    if (addButton) addButton.disabled = count >= limits.max_questions;
-    const status = document.querySelector("#question-limit");
-    if (status)
-      status.textContent = `${count} of ${limits.max_questions} questions`;
+  if (!list || !addButton) return;
+  const update = () => {
+    const questions = [...list.querySelectorAll(".question")];
+    addButton.disabled = questions.length >= limits.max_questions;
+    document.querySelector("#question-limit").textContent =
+      `${questions.length} of ${limits.max_questions} questions`;
+    questions.forEach((question, index) => {
+      question.querySelector("[data-question-number]").textContent =
+        `Question ${index + 1}`;
+      question
+        .querySelector("[data-remove]")
+        .setAttribute("aria-label", `Remove question ${index + 1}`);
+      syncQuestionChoices(question);
+    });
   };
-  updateCount();
-  addButton?.addEventListener("click", () => {
-    if (
-      document.querySelectorAll("#questions .question").length >=
-      limits.max_questions
-    )
+  update();
+  addButton.addEventListener("click", () => {
+    if (list.querySelectorAll(".question").length >= limits.max_questions)
       return;
-    document
-      .querySelector("#questions")
-      .insertAdjacentHTML(
-        "beforeend",
-        questionHTML(
-          { text: "", type: "text", required: false, options: [] },
-          limits.max_question_label_bytes,
-        ),
-      );
-    updateCount();
+    list.insertAdjacentHTML(
+      "beforeend",
+      questionHTML(
+        { text: "", type: "text", required: false, options: [] },
+        limits.max_question_label_bytes,
+      ),
+    );
+    enhanceFields(list.lastElementChild);
+    update();
+    list.lastElementChild.querySelector("[name=qtext]").focus();
   });
-  document.querySelector("#questions")?.addEventListener("click", (event) => {
-    if (event.target.matches("[data-remove]")) {
-      event.target.closest(".question").remove();
-      updateCount();
-    }
+  list.addEventListener("click", (event) => {
+    // The click usually lands on the icon inside the button.
+    const removeButton = event.target.closest("[data-remove]");
+    if (!removeButton) return;
+    const question = removeButton.closest(".question");
+    const neighbor =
+      question.nextElementSibling || question.previousElementSibling;
+    question.remove();
+    update();
+    (neighbor?.querySelector("[name=qtext]") || addButton).focus();
   });
+  for (const type of ["input", "change"])
+    list.addEventListener(type, (event) => {
+      if (event.target.matches("[name=qtype],[name=qoptions]"))
+        syncQuestionChoices(event.target.closest(".question"));
+    });
+}
+function reviewPreview(title, description, questions) {
+  return `<div class="card response-card"><h2>${esc(title || "Untitled review")}</h2>${description ? `<p class="subtitle">${esc(description)}</p>` : ""}${questions.map((q) => `<div class="question-preview"><strong><span>${esc(q.text || "Question")}</span>${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</strong><div class="answer-options">${q.type === "text" ? '<textarea aria-label="Answer preview" disabled></textarea>' : q.options.map((o) => `<label class="answer-option"><input type="${q.type === "multiple" ? "checkbox" : "radio"}" disabled> ${esc(o)}</label>`).join("")}</div></div>`).join("")}</div>`;
 }
 async function renderReview(id, tab, isCurrent) {
   if (id === "new") {
@@ -1125,7 +1205,7 @@ async function renderReview(id, tab, isCurrent) {
       return;
     }
     frame(
-      `${head("Encrypted review", "Review content is unavailable or cannot be decrypted.")}${button("Back to reviews", "", "secondary")}`,
+      `${head("Encrypted review", "Review content is unavailable or cannot be decrypted.")}<div class="toolbar">${retryAction}${button("Back to reviews", "", "ghost")}</div>`,
       "Review",
     );
     return;
@@ -1170,10 +1250,18 @@ async function renderReview(id, tab, isCurrent) {
     }
   }
   if (!isCurrent()) return;
+  const isDraft = status === "draft";
+  const isOpen = status === "published" || status === "open";
+  const showResults = tab === "results" && canReviewResponses;
   frame(
-    `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Revision " + review.revision : "Review workspace", `<div class="toolbar">${canManage ? (status === "draft" ? '<button class="button" id="publish">Publish review</button>' : '<button class="button secondary" id="close">Close review</button>') : ""}</div>`)}${canManage && status === "draft" ? '<p class="member-help">Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.</p>' : ""}<div class="tabs">${canManage ? `<a href="#/review/${encodeURIComponent(id)}/edit" class="${tab === "edit" ? "active" : ""}">Build</a>` : ""}${canReviewResponses ? `<a href="#/review/${encodeURIComponent(id)}/results" class="${tab === "results" ? "active" : ""}">Responses</a>` : ""}</div>${tab === "results" && canReviewResponses ? `<div id="response-results" aria-live="polite" tabindex="-1">${renderResponseResults(responseResult, responseError, review)}</div>` : canManage ? `<section class="card form-card"><form id="edit-review">${reviewFields({ descriptionLimit: maxDescriptionBytes, maxQuestionLabelBytes, review })}${formError()}<div class="toolbar"><button class="button" type="submit">Save draft</button><button class="button secondary" type="button" id="preview">Preview</button></div></form></section><div id="preview-area"></div><div class="footnote">Draft changes are saved to this review only when you select Save draft.</div>` : ""}`,
+    `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Revision " + review.revision : "Review workspace", `<div class="toolbar">${canManage ? (isDraft ? '<button class="button" id="publish">Publish review</button>' : isOpen ? '<button class="button secondary" id="close">Close review</button>' : "") : ""}</div>`)}${canManage && isDraft ? '<p class="member-help">Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.</p>' : ""}<nav class="tabs" aria-label="Review sections">${canManage ? `<a href="#/review/${encodeURIComponent(id)}/edit" ${showResults ? "" : 'class="active" aria-current="page"'}>${isDraft ? "Build" : "Questions"}</a>` : ""}${canReviewResponses ? `<a href="#/review/${encodeURIComponent(id)}/results" ${showResults ? 'class="active" aria-current="page"' : ""}>Responses</a>` : ""}</nav>${showResults ? `<div id="response-results" aria-live="polite" tabindex="-1">${renderResponseResults(responseResult, responseError, review)}</div>` : !canManage ? "" : isDraft ? `<section class="card form-card"><form id="edit-review">${reviewFields({ descriptionLimit: maxDescriptionBytes, maxQuestionLabelBytes, review })}${formError()}<div class="form-actions"><div class="toolbar"><button class="button" type="submit">Save draft</button><button class="button secondary" type="button" id="preview">Preview</button></div><p class="footnote">Changes are saved only when you select Save draft.</p></div></form></section><div id="preview-area"></div>` : `<p class="member-help">Questions cannot be changed after a review is published.</p>${reviewPreview(review.title, review.description, review.questions || [])}`}`,
     "Review",
   );
+  const draftValues = () => {
+    const form = document.querySelector("#edit-review");
+    return form ? JSON.stringify([...new FormData(form)]) : "";
+  };
+  const savedDraftValues = draftValues();
   if (responseError) toast(responseError);
   document
     .querySelector("#retry-responses")
@@ -1194,6 +1282,7 @@ async function renderReview(id, tab, isCurrent) {
       };
       const panel = document.querySelector("#response-results");
       panel.innerHTML = renderResponseResults(responseResult, "", review);
+      renderButtonIcons(panel);
       bindResponseExports(id, isCurrent);
       panel
         .querySelector("#load-more-responses")
@@ -1208,18 +1297,35 @@ async function renderReview(id, tab, isCurrent) {
   document
     .querySelector("#load-more-responses")
     ?.addEventListener("click", loadMoreResponses);
-  document.querySelector("#publish")?.addEventListener("click", async () => {
-    try {
-      await api.publishReview({
-        reviewId: id,
-        expectedRevision: review.revision,
-      });
-      toast("Review published.", "success");
-      load();
-    } catch (e) {
-      toast(say(e));
-    }
-  });
+  document
+    .querySelector("#publish")
+    ?.addEventListener("click", async (event) => {
+      if (draftValues() !== savedDraftValues) {
+        toast("Save your draft first. Publishing uses the last saved version.");
+        return;
+      }
+      if (!review.questions?.length) {
+        toast(
+          "Add at least one question and save your draft before publishing.",
+        );
+        return;
+      }
+      const button = event.currentTarget;
+      button.disabled = true;
+      setButtonText(button, "Publishing…");
+      try {
+        await api.publishReview({
+          reviewId: id,
+          expectedRevision: review.revision,
+        });
+        toast("Review published.", "success");
+        load();
+      } catch (e) {
+        toast(say(e));
+        button.disabled = false;
+        setButtonText(button, "Publish review");
+      }
+    });
   document.querySelector("#close")?.addEventListener("click", async () => {
     if (confirm("Close this review to new responses?"))
       try {
@@ -1254,19 +1360,12 @@ async function renderReview(id, tab, isCurrent) {
   });
   bindQuestionControls(limits);
   document.querySelector("#preview")?.addEventListener("click", () => {
-    let f = document.querySelector("#edit-review"),
-      data = new FormData(f),
-      qs = [...document.querySelectorAll(".question")].map((q) => ({
-        text: q.querySelector("[name=qtext]").value,
-        type: q.querySelector("[name=qtype]").value,
-        required: q.querySelector("[name=qrequired]").checked,
-        options: q
-          .querySelector("[name=qoptions]")
-          .value.split("\n")
-          .filter(Boolean),
-      }));
-    document.querySelector("#preview-area").innerHTML =
-      `<div class="section-row"><h2 class="section-title">Preview</h2></div><div class="card response-card"><h2>${esc(data.get("title"))}</h2><p>${esc(data.get("description"))}</p>${qs.map((q) => `<div class="question-preview"><strong>${esc(q.text || "Question")}</strong><div>${q.type === "text" ? '<textarea aria-label="Answer preview" disabled></textarea>' : q.options.map((o) => `<label class="answer-option"><input type="${q.type === "multiple" ? "checkbox" : "radio"}" disabled> ${esc(o)}</label>`).join("")}</div></div>`).join("")}</div>`;
+    const data = new FormData(document.querySelector("#edit-review"));
+    const area = document.querySelector("#preview-area");
+    area.innerHTML = `<div class="section-row"><h2 class="section-title" tabindex="-1">Preview</h2></div>${reviewPreview(data.get("title"), data.get("description"), readReviewQuestions())}`;
+    const heading = area.querySelector("h2");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "center" });
   });
   bindResponseExports(id, isCurrent);
 }
@@ -1288,26 +1387,26 @@ function bindResponseExports(id, isCurrent) {
 }
 function renderResponseResults(result, error, r) {
   if (error)
-    return `<section class="card empty"><strong>Could not load responses</strong>Try again shortly.<button class="button secondary retry-button" id="retry-responses">Try again</button></section>`;
+    return `<section class="card empty"><strong>Could not load responses</strong><p>Try again shortly.</p><div class="empty-action"><button class="button secondary" id="retry-responses">Try again</button></div></section>`;
   if (!result)
     return `<section class="card form-card"><div class="skeleton-group" aria-label="Loading responses"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-block"></div><div class="skeleton skeleton-block"></div></div></section>`;
   const items = Array.isArray(result.items) ? result.items : [],
     questions = r.questions || [];
   if (!items.length)
-    return `<section class="card empty"><strong>No responses yet</strong></section>${result.next ? '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>' : ""}<div class="toolbar export-toolbar"><button class="button secondary" id="export-json">Export JSON</button><button class="button secondary" id="export-csv">Export CSV</button></div>`;
-  return `<div class="section-row"><div><h2 class="section-title">Responses</h2><p class="subtitle">${items.length} ${items.length === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div></div><div class="review-list">${items
+    return `${emptyCard("No responses yet", r.status === "draft" ? "Publish this review to start collecting responses." : "Accepted responses will appear here.")}${result.next ? '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>' : ""}`;
+  return `<div class="section-row"><div><h2 class="section-title">Responses</h2><p class="subtitle">${items.length} ${items.length === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div><div class="toolbar export-toolbar"><button class="button secondary small" data-icon="download" id="export-json">Export JSON</button><button class="button secondary small" data-icon="download" id="export-csv">Export CSV</button></div></div><div class="review-list">${items
     .map(
       (item, index) =>
         `<article class="card form-card response-content-card"><div class="question-top"><strong>Response ${index + 1}</strong><span class="help">${item.acceptedAt ? esc(formatReceiptTime(item.acceptedAt)) : ""}</span></div>${
           item.status === "invalid"
-            ? '<p class="alert" role="status">This response could not be decrypted or validated.</p>'
+            ? '<p class="alert alert-danger" role="status">This response could not be decrypted or validated.</p>'
             : questions
                 .map((q) => {
                   const answer = (item.answers || []).find(
                       (a) => a.questionId === q.id,
                     ),
                     value = answer?.value;
-                  return `<div class="question-preview"><strong>${esc(q.text || "Question")}</strong><p class="answer-copy">${value === undefined || value === null ? "No answer" : esc(Array.isArray(value) ? value.join(", ") : value)}</p></div>`;
+                  return `<div class="question-preview"><strong>${esc(q.text || "Question")}</strong><p class="answer-copy">${value === undefined || value === null || value.length === 0 ? "No answer" : esc(Array.isArray(value) ? value.join(", ") : value)}</p></div>`;
                 })
                 .join("")
         }${(item.answers || [])
@@ -1320,10 +1419,10 @@ function renderResponseResults(result, error, r) {
     )
     .join(
       "",
-    )}</div>${result.next ? '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>' : ""}<div class="toolbar export-toolbar"><button class="button secondary" id="export-json">Export JSON</button><button class="button secondary" id="export-csv">Export CSV</button></div>`;
+    )}</div>${result.next ? '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>' : ""}`;
 }
 function questionHTML(q = {}, maxLabelBytes) {
-  return `<div class="question"><div class="question-top"><strong>Question</strong><button class="icon-btn" type="button" data-remove aria-label="Remove question">${icon("trash-2")}</button></div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" value="${esc(q.text)}"></div><div class="inline"><div class="field"><label>Answer type</label><select name="qtype"><option value="text" ${q.type === "text" ? "selected" : ""}>Text</option><option value="single" ${q.type === "single" ? "selected" : ""}>Choose one</option><option value="multiple" ${q.type === "multiple" ? "selected" : ""}>Choose multiple</option></select></div><label class="check"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field"><label>Choices <span class="help">(one per line, for choice questions)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
+  return `<div class="question"><div class="question-top"><strong data-question-number>Question</strong><button class="icon-btn danger-icon" type="button" data-remove aria-label="Remove question">${icon("trash-2")}</button></div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" value="${esc(q.text)}"></div><div class="inline"><div class="field"><label>Answer type</label><select name="qtype"><option value="text" ${q.type === "text" ? "selected" : ""}>Text</option><option value="single" ${q.type === "single" ? "selected" : ""}>Choose one</option><option value="multiple" ${q.type === "multiple" ? "selected" : ""}>Choose multiple</option></select></div><label class="check question-required"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field" data-choices${q.type === "single" || q.type === "multiple" ? "" : " hidden"}><label>Choices <span class="help">(one per line, at least two)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
 }
 function dt(v) {
   if (!v) return "";
@@ -1341,7 +1440,7 @@ async function renderRespond(id, isCurrent) {
   } catch (e) {
     if (!isCurrent()) return;
     frame(
-      `${head("This review is unavailable", "We couldn’t load this review. Try again shortly.")}`,
+      `${head("This review is unavailable", "We couldn’t load this review. Try again shortly.")}${retryAction}`,
       "Respond",
     );
     toast(say(e));
@@ -1353,6 +1452,8 @@ async function renderRespond(id, isCurrent) {
       emptyCard(
         "This invitation could not be read",
         "This review’s content is locked or could not be verified for this membership.",
+        '<a class="button" href="#/">Go to overview</a>',
+        "triangle-alert",
       ),
       "Respond",
     );
@@ -1360,7 +1461,7 @@ async function renderRespond(id, isCurrent) {
   }
   const questions = r.questions || [];
   frame(
-    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<div class="alert">Your response is submitted without account credentials. Availability follows review status and limits.</div><form id="respond">${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? ' <span aria-label="required">*</span>' : ""}</legend>${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`).join("") + (q.required && q.type === "multiple" ? `<p class="form-error" id="q-error-${i}" role="alert"></p>` : "")}</fieldset>`).join("")}${formError()}<button class="button" type="submit">Send response</button></form><div id="receipt"></div><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></section>`,
+    `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. Availability follows review status and limits.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</legend><div class="answer-options">${q.type === "text" ? `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>` : (q.options || []).map((o, j) => `<label class="answer-option"><input name="q-${i}" type="${q.type === "multiple" ? "checkbox" : "radio"}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`).join("") + (q.required && q.type === "multiple" ? `<p class="form-error" id="q-error-${i}" role="alert"></p>` : "")}</div></fieldset>`).join("")}${formError()}<div class="form-actions"><button class="button" type="submit">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`,
     "Respond",
   );
   const reportGroupValidity = (name) => {
@@ -1429,6 +1530,7 @@ async function renderRespond(id, isCurrent) {
           if (x.status === "accepted") {
             box.innerHTML = receiptHTML(x.receipt);
             renderButtonIcons(box);
+            document.querySelector("#receipt-heading")?.focus();
           } else
             state.textContent =
               "Still processing. You can check again shortly.";
@@ -1443,6 +1545,7 @@ async function renderRespond(id, isCurrent) {
       document.querySelector("#respond").classList.add("hidden");
       box.innerHTML = receiptHTML(result.receipt);
       renderButtonIcons(box);
+      document.querySelector("#receipt-heading")?.focus();
     }
   });
 }

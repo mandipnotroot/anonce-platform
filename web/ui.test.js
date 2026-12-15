@@ -1048,7 +1048,7 @@ test("dashboard exposes local completion and response action for creators and me
   assert.match(source, /\$\{mine \? button\("Manage"[\s\S]*?\$\{respond\}/);
   assert.match(
     source,
-    /small>\$\{statusBadge\(r\.status\)\}\$\{mine \? metrics : ""\} \$\{esc\(detail\)\}/,
+    /class="review-meta">\$\{statusBadge\(r\.status\)\}\$\{mine \? metrics : ""\}\$\{detail \?/,
   );
   assert.match(source, /Review content could not be verified/);
   assert.match(
@@ -1067,7 +1067,7 @@ test("membership guidance and optional empty-state descriptions remain available
   assert.match(source, /Members approved later need a future review/);
   assert.match(
     source,
-    /function emptyCard\(t, d, act = ""\)[\s\S]*?d \? esc\(d\) : ""/,
+    /function emptyCard\(t, d, act = "", iconName = "inbox"\)[\s\S]*?d \? `<p>\$\{esc\(d\)\}<\/p>` : ""/,
   );
 });
 
@@ -1108,15 +1108,11 @@ test("workspace navigation keeps complete accessible names and responsive app na
   assert.match(source, /aria-current="page"/);
   assert.match(
     styles,
-    /@media\s*\(max-width:\s*640px\)[\s\S]*?grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/,
+    /@media\s*\(max-width:\s*640px\)[\s\S]*?\.nav\s*\{\s*display:\s*grid;\s*grid-auto-flow:\s*column;\s*grid-auto-columns:\s*minmax\(0,\s*1fr\)/,
   );
   assert.match(
     styles,
-    /\.nav\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/,
-  );
-  assert.match(
-    styles,
-    /\.nav a\.active\s*\{\s*box-shadow:\s*inset 0 -2px 0 var\(--blue\);?\s*\}/,
+    /\.nav a\.active\s*\{\s*background:\s*var\(--tint\);\s*color:\s*var\(--blue\);?\s*\}/,
   );
   assert.match(source, /aria-label="Current workspace:/);
   assert.match(styles, /\.site-header\s*\{\s*position:\s*sticky;\s*top:\s*0/);
@@ -1159,7 +1155,7 @@ test("skip navigation retains a visible focus cue on the main content", () => {
 test("required fields share a visible and screen-reader label marker", () => {
   assert.match(
     source,
-    /root\.querySelectorAll\("\.field label"\)\.forEach\(\(label\) => \{[\s\S]*?label\.control\?\.required[\s\S]*?required-indicator[\s\S]*?accessibleMarker\.textContent = " required"/,
+    /scope\.querySelectorAll\("\.field label"\)\.forEach\(\(label\) => \{[\s\S]*?label\.control\?\.required[\s\S]*?required-indicator[\s\S]*?accessibleMarker\.textContent = " required"/,
   );
   assert.match(styles, /\.required-indicator\s*\{\s*color:\s*var\(--danger\)/);
   assert.match(source, /At least 12 characters\./);
@@ -1235,7 +1231,7 @@ test("shared responsive rules live with components rather than appended override
 test("organization rows group role and status while preserving Open action target", () => {
   assert.match(
     source,
-    /class="review-row org-row"[\s\S]*?class="review-info org-info"[\s\S]*?class="org-meta"[\s\S]*?class="org-role"[\s\S]*?\$\{statusBadge\(o\.status \|\| "active"\)\}[\s\S]*?class="button secondary org-open" data-org="\$\{esc\(o\.id\)\}"/,
+    /class="review-row org-row\$\{[\s\S]*?class="review-info org-info"[\s\S]*?class="org-meta"[\s\S]*?class="org-role"[\s\S]*?\$\{statusBadge\(o\.status \|\| "active"\)\}[\s\S]*?class="button secondary org-open" data-org="\$\{esc\(o\.id\)\}"/,
   );
   assert.match(styles, /\.org-row \.org-info strong \{[^}]*font-size: 15px/);
   assert.match(
@@ -1260,14 +1256,6 @@ test("organization rows group role and status while preserving Open action targe
     /\.review-row\.org-row\s*\{\s*padding:\s*var\(--space-3\);?\s*\}/,
   );
   assert.match(styles, /\[hidden\]\s*\{\s*display:\s*none !important/);
-  assert.match(
-    styles,
-    /@media\s*\(max-width:\s*640px\)[\s\S]*?\.nav\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/,
-  );
-  assert.doesNotMatch(
-    styles,
-    /\.nav\s*\{[^}]*grid-template-columns:\s*repeat\(2,/,
-  );
 });
 
 test("mobile membership rows retain field labels when reflowing into cards", () => {

@@ -29,12 +29,35 @@
   is defined instead of only as an override.
 - Keep a nested review question's padding one spacing step below its
   surrounding card at both desktop and mobile widths.
+- Refresh the web interface: larger small text, clearer input borders, calmer
+  secondary buttons, an opaque sticky header, evenly spaced mobile navigation,
+  and empty states that explain the next step.
+- Show workspace navigation only when signed in, and give the sign-in,
+  registration, and recovery pages their own guidance and links.
+- Mark the current organization, open the creation form directly when there are
+  none, and default invite links to expire in seven days.
+- Number review questions, show choices only for choice questions, and require
+  at least two choices before saving.
+- Show published and closed reviews' questions read-only, and open them on
+  their responses from the overview.
+- Ask for unsaved draft changes to be saved before publishing.
+- Offer "Try again" when organizations, reviews, or a response form fail to
+  load, and a link back to the overview after a response is accepted.
+- Set a descriptive page title for each view without including review titles.
 
 ### Fixed
 
 - Hide an icon image that fails to load instead of leaving a broken-image
   glyph, keeping its reserved space so surrounding button and label text
   does not shift.
+- Remove a review question when its trash icon is clicked, not only the button
+  area around the icon.
+- Save text questions that previously had choices instead of rejecting them.
+- Link labels and required markers for questions added after the page loads.
+- Stop offering "Close review" on closed reviews and "Save draft" on published
+  ones.
+- Report a failed organization load on the Organizations page instead of
+  showing an empty list.
 
 ## [0.1.0] - 2026-12-13
 
