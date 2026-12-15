@@ -28,7 +28,7 @@ func Init(ctx context.Context, p *pgxpool.Pool) error {
 		return fmt.Errorf("check schema marker: %w", err)
 	}
 	if unsupportedMarker {
-		return fmt.Errorf("unsupported public.anonce_migrations marker found: unreleased database must be recreated")
+		return fmt.Errorf("unsupported public.anonce_migrations marker found: database upgrades are unsupported; recreate the database")
 	}
 	if _, err = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS public.anonce_schema_version(version integer PRIMARY KEY)"); err != nil {
 		return fmt.Errorf("create schema version marker: %w", err)
@@ -38,7 +38,7 @@ func Init(ctx context.Context, p *pgxpool.Pool) error {
 		return fmt.Errorf("read schema version: %w", err)
 	}
 	if count > 1 || (count == 1 && version != 3) {
-		return fmt.Errorf("unsupported schema version (rows=%d, version=%d): unreleased database must be recreated", count, version)
+		return fmt.Errorf("unsupported schema version (rows=%d, version=%d): database upgrades are unsupported; recreate the database", count, version)
 	}
 	if count == 0 {
 		if _, err = tx.Exec(ctx, schema); err != nil {
