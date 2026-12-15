@@ -213,7 +213,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &review{ID: id, Org: r.PathValue("org"), Account: x.Session.Account, Membership: member, Issuer: protocol.B64(protocol.Hash(pub)), State: "draft", Content: p.Content, Revision: 1, Max: p.Max, Public: pub}
-	b, _ := json.Marshal(v.Content)
+	b, e := json.Marshal(v.Content)
+	if e != nil {
+		fail(w, e)
+		return
+	}
 	_, e = tx.Exec(r.Context(), "INSERT INTO member.reviews(id,org_id,account_id,membership_id,encrypted_content,issuer_private,issuer_public,issuer_key_id,max_responses,opens_at,closes_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", id, v.Org, v.Account, member, b, priv, pub, v.Issuer, p.Max, v.Opens, v.Closes)
 	if e == nil {
 		e = saveObject(r, tx, x.Session.Account, p.Vault)
@@ -271,7 +275,11 @@ func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, old)
 		return
 	}
-	b, _ := json.Marshal(p.Content)
+	b, e := json.Marshal(p.Content)
+	if e != nil {
+		fail(w, e)
+		return
+	}
 	tag, e := tx.Exec(r.Context(), "UPDATE member.reviews SET encrypted_content=$1,max_responses=$2,opens_at=$3,closes_at=$4,revision=revision+1 WHERE id=$5 AND revision=$6 AND state='draft'", b, p.Max, opens, closes, v.ID, rev)
 	if e == nil && tag.RowsAffected() != 1 {
 		e = problem{409, "revision_conflict"}
@@ -604,8 +612,9 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e = saveObject(r, tx, x.Session.Account, p.Pending); e == nil {
-		pending, _ = json.Marshal(p.Pending.Object)
-		_, e = tx.Exec(r.Context(), "INSERT INTO member.issuances VALUES($1,$2,$3,$4,$5,$6,$7)", v.ID, member, p.Request, protocol.Hash(x.Payload), signature, pending, count+1)
+		if pending, e = json.Marshal(p.Pending.Object); e == nil {
+			_, e = tx.Exec(r.Context(), "INSERT INTO member.issuances VALUES($1,$2,$3,$4,$5,$6,$7)", v.ID, member, p.Request, protocol.Hash(x.Payload), signature, pending, count+1)
+		}
 	}
 	if e == nil {
 		_, e = tx.Exec(r.Context(), "UPDATE member.reviews SET issued_count=issued_count+1 WHERE id=$1", v.ID)

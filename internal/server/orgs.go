@@ -106,8 +106,11 @@ func operation(r *http.Request, tx pgx.Tx, x *verified, request string) (json.Ra
 	return result, nil
 }
 func cache(r *http.Request, tx pgx.Tx, x *verified, request string, result any) error {
-	b, _ := json.Marshal(result)
-	_, e := tx.Exec(r.Context(), "INSERT INTO member.operations VALUES($1,$2,$3,$4)", x.Session.Account, request, operationHash(r, x), b)
+	b, e := json.Marshal(result)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.operations VALUES($1,$2,$3,$4)", x.Session.Account, request, operationHash(r, x), b)
 	return e
 }
 func operationHash(r *http.Request, x *verified) []byte {
@@ -134,7 +137,7 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if len(p.Name) < 1 || len(p.Name) > 200 {
+	if len(p.Name) < 1 || len(p.Name) > protocol.MaxOrganizationNameBytes {
 		fail(w, bad("invalid_name"))
 		return
 	}

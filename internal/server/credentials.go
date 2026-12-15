@@ -116,8 +116,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind != "recovery" {
 		wraps["password_wrap"] = pw
-		b, _ := json.Marshal(kd)
-		_, e = tx.Exec(r.Context(), "UPDATE member.accounts SET password_public=$2,password_kdf=$3 WHERE id=$1", x.Session.Account, pk, b)
+		var b []byte
+		if b, e = json.Marshal(kd); e == nil {
+			_, e = tx.Exec(r.Context(), "UPDATE member.accounts SET password_public=$2,password_kdf=$3 WHERE id=$1", x.Session.Account, pk, b)
+		}
 	}
 	if e == nil && kind != "password" {
 		wraps["recovery_wrap"] = rw
@@ -131,8 +133,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if e == nil {
-		b, _ := json.Marshal(wraps)
-		_, e = tx.Exec(r.Context(), "UPDATE member.accounts SET epoch=epoch+1,vault=$2 WHERE id=$1", x.Session.Account, b)
+		var b []byte
+		if b, e = json.Marshal(wraps); e == nil {
+			_, e = tx.Exec(r.Context(), "UPDATE member.accounts SET epoch=epoch+1,vault=$2 WHERE id=$1", x.Session.Account, b)
+		}
 	}
 	if e == nil {
 		_, e = tx.Exec(r.Context(), "DELETE FROM member.sessions WHERE account_id=$1", x.Session.Account)

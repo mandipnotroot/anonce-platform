@@ -4,6 +4,7 @@ package server
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,21 +68,22 @@ func TestReadMasterKey(t *testing.T) {
 		assertMasterKeyRejected(t, filepath.Join(t.TempDir(), "missing"))
 	})
 	t.Run("wrong owner", func(t *testing.T) {
-		if os.Geteuid() != 0 {
-			t.Skip("changing a synthetic fixture owner requires root; no privilege escalation attempted")
-		}
 		path := masterKeyFixture(t, encoded, 0600)
-		if err := os.Chown(path, 65534, -1); err != nil {
-			t.Skipf("cannot change synthetic fixture owner: %v", err)
+		got, err := readMasterKeyOwnedBy(path, os.Geteuid())
+		if err != nil || !bytes.Equal(got, key) {
+			t.Fatalf("matching owner: unexpected result, error %v", err)
 		}
-		assertMasterKeyRejected(t, path)
+		got, err = readMasterKeyOwnedBy(path, os.Geteuid()+1)
+		if !errors.Is(err, errMasterKeyFile) || got != nil {
+			t.Fatalf("expected generic master key failure for mismatched owner, got error %v", err)
+		}
 	})
 }
 
 func assertMasterKeyRejected(t *testing.T, path string) {
 	t.Helper()
 	key, err := readMasterKey(path)
-	if err != errMasterKeyFile || key != nil {
+	if !errors.Is(err, errMasterKeyFile) || key != nil {
 		t.Fatalf("expected generic master key failure, got error %v", err)
 	}
 }

@@ -16,6 +16,12 @@ const maxMasterKeyFileSize = 4096
 var errMasterKeyFile = errors.New("invalid master key file")
 
 func readMasterKey(path string) ([]byte, error) {
+	return readMasterKeyOwnedBy(path, os.Geteuid())
+}
+
+// readMasterKeyOwnedBy takes the expected owner explicitly so the ownership
+// check can be tested without privileges.
+func readMasterKeyOwnedBy(path string, uid int) ([]byte, error) {
 	// Linux deployment uses O_NOFOLLOW to reject a final-component symlink
 	// atomically. O_NONBLOCK prevents a FIFO from blocking before fstat.
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -29,7 +35,7 @@ func readMasterKey(path string) ([]byte, error) {
 		return nil, errMasterKeyFile
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || uint64(stat.Uid) != uint64(os.Geteuid()) {
+	if !ok || uint64(stat.Uid) != uint64(uid) {
 		return nil, errMasterKeyFile
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxMasterKeyFileSize+1))

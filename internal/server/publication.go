@@ -155,7 +155,10 @@ func stageEnvelopes(r *http.Request, tx pgx.Tx, publication string, envelopes []
 	keys, encs, cts := [][]byte{}, [][]byte{}, [][]byte{}
 	seen := map[string]bool{}
 	for _, env := range envelopes {
-		if !env.valid() {
+		key, keyErr := protocol.Decode(env.Key, 32)
+		enc, encErr := protocol.Decode(env.Enc, 32)
+		ct, ctErr := protocol.Decode(env.Ciphertext, 48)
+		if !env.valid() || keyErr != nil || encErr != nil || ctErr != nil {
 			return bad("invalid_content_key_envelope")
 		}
 		if seen[env.Membership] {
@@ -163,9 +166,9 @@ func stageEnvelopes(r *http.Request, tx pgx.Tx, publication string, envelopes []
 		}
 		seen[env.Membership] = true
 		ids = append(ids, env.Membership)
-		keys = append(keys, mustDecode(env.Key))
-		encs = append(encs, mustDecode(env.Enc))
-		cts = append(cts, mustDecode(env.Ciphertext))
+		keys = append(keys, key)
+		encs = append(encs, enc)
+		cts = append(cts, ct)
 	}
 	// A new publication has no useful planner statistics yet. Keep the batch
 	// outermost and force parameterized primary-key lookups, rather than an

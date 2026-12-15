@@ -14,6 +14,10 @@ const (
 	MaxQuestionLabelBytes = 2000
 	MaxChoices            = 100
 	MaxChoiceLabelBytes   = 1000
+
+	MaxOrganizationNameBytes = 200
+	MaxPreparedMessageBytes  = 1024
+	MaxRegistrationObjects   = 32
 )
 
 // Limits are deployment policy bounded by the protocol's hard ceilings.

@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const cookieName = "__Secure-anonce_session"
+const (
+	cookieName      = "__Secure-anonce_session"
+	sessionLifetime = 12 * time.Hour
+)
 
 func ioBody(b []byte) io.ReadCloser { return io.NopCloser(bytes.NewReader(b)) }
 
@@ -205,7 +208,10 @@ func saveObject(r *http.Request, tx pgx.Tx, account string, v vaultWrite) error 
 	if e != nil || !v.Object.valid(n) {
 		return bad("invalid_vault_object")
 	}
-	b, _ := json.Marshal(v.Object)
+	b, e := json.Marshal(v.Object)
+	if e != nil {
+		return e
+	}
 	if n == 0 {
 		_, e = tx.Exec(r.Context(), "INSERT INTO member.vault_objects VALUES($1,$2,1,$3)", account, v.Object.ID, b)
 		return e
@@ -329,7 +335,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if _, e = protocol.Decode(p.Request, 16); e != nil || len(p.Objects) > 32 {
+	if _, e = protocol.Decode(p.Request, 16); e != nil || len(p.Objects) > protocol.MaxRegistrationObjects {
 		fail(w, bad("invalid_registration"))
 		return
 	}
@@ -345,7 +351,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	_, d := protocol.Decode(p.RecoverySalt, 32)
 	_, f := protocol.Decode(p.Account, 16)
-	if a != nil || b != nil || c != nil || d != nil || f != nil || !p.KDF.valid() || !p.PasswordWrap.valid() || !p.RecoveryWrap.valid() || emailErr != nil || !checkSig(pw, x.Proof.Password, x.Transcript) || !checkSig(re, x.Proof.Recovery, x.Transcript) || !checkSig(mp, x.Proof.Membership, x.Transcript) {
+	encryptionSignature, g := protocol.Decode(p.EncryptionSignature, 64)
+	if a != nil || g != nil || b != nil || c != nil || d != nil || f != nil || !p.KDF.valid() || !p.PasswordWrap.valid() || !p.RecoveryWrap.valid() || emailErr != nil || !checkSig(pw, x.Proof.Password, x.Transcript) || !checkSig(re, x.Proof.Recovery, x.Transcript) || !checkSig(mp, x.Proof.Membership, x.Transcript) {
 		fail(w, bad("invalid_registration"))
 		return
 	}
@@ -363,9 +370,17 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	kd, _ := json.Marshal(p.KDF)
-	wraps, _ := json.Marshal(map[string]any{"password_wrap": p.PasswordWrap, "recovery_wrap": p.RecoveryWrap})
-	_, e = tx.Exec(r.Context(), "INSERT INTO member.accounts(id,email,password_public,recovery_public,membership_public,password_kdf,recovery_salt,vault,encryption_public,encryption_key_signature) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", p.Account, p.Email, pw, re, mp, kd, p.RecoverySalt, wraps, ep, mustDecode(p.EncryptionSignature))
+	kd, e := json.Marshal(p.KDF)
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	wraps, e := json.Marshal(map[string]any{"password_wrap": p.PasswordWrap, "recovery_wrap": p.RecoveryWrap})
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.accounts(id,email,password_public,recovery_public,membership_public,password_kdf,recovery_salt,vault,encryption_public,encryption_key_signature) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", p.Account, p.Email, pw, re, mp, kd, p.RecoverySalt, wraps, ep, encryptionSignature)
 	if e == nil {
 		for _, o := range p.Objects {
 			if e = saveObject(r, tx, p.Account, vaultWrite{"0", o}); e != nil {
@@ -381,17 +396,6 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, 201, map[string]string{"account_id": p.Account, "credential_epoch": "1"})
-}
-func mustDecode(s string) []byte { b, _ := protocol.Decode(s, -1); return b }
-
-// The account field is the third length-prefixed field in the challenge transcript.
-func (x *verified) TranscriptAccount(s *Server) []byte {
-	offset := 7 + 2 + len("challenge") + 2
-	for range 2 {
-		n := int(x.Transcript[offset])<<24 | int(x.Transcript[offset+1])<<16 | int(x.Transcript[offset+2])<<8 | int(x.Transcript[offset+3])
-		offset += 4 + n
-	}
-	return x.Transcript[offset+4 : offset+20]
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var env envelope
@@ -413,7 +417,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, bad("invalid_login"))
 		return
 	}
-	raw, _ := json.Marshal(env)
+	raw, e := json.Marshal(env)
+	if e != nil {
+		fail(w, e)
+		return
+	}
 	r.Body = ioBody(raw)
 	x, e := s.verify(r, p.Method, &p, true)
 	if e != nil {
@@ -447,7 +455,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	_, e = tx.Exec(r.Context(), "INSERT INTO member.sessions VALUES($1,$2,$3,$4,$5,$6)", protocol.Hash(token), a.Account, a.Scope, a.Epoch, a.CSRF, time.Now().Add(12*time.Hour))
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.sessions VALUES($1,$2,$3,$4,$5,$6)", protocol.Hash(token), a.Account, a.Scope, a.Epoch, a.CSRF, time.Now().Add(sessionLifetime))
 	if e == nil {
 		e = tx.Commit(r.Context())
 	}
@@ -455,7 +463,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: protocol.B64(token), Path: "/api/member", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: protocol.B64(token), Path: "/api/member", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLifetime / time.Second)})
 	write(w, 200, sessionView(a))
 }
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {

@@ -39,18 +39,18 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if _, e := protocol.Decode(p.Review, 16); e != nil {
+	rid, e := protocol.Decode(p.Review, 16)
+	if e != nil {
 		fail(w, bad("invalid_review"))
 		return
 	}
-	rid, _ := protocol.Decode(p.Review, 16)
 	kid, e := protocol.Decode(p.Issuer, 32)
 	if e != nil {
 		fail(w, bad("invalid_issuer"))
 		return
 	}
 	prepared, e := protocol.Decode(p.Prepared, -1)
-	if e != nil || len(prepared) > 1024 {
+	if e != nil || len(prepared) > protocol.MaxPreparedMessageBytes {
 		fail(w, bad("invalid_message"))
 		return
 	}
