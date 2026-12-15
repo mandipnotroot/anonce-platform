@@ -69,6 +69,7 @@ async function service(overrides = {}) {
     toWire: wire,
     C: {
       DEFAULT_LIMITS: { max_response_bytes: 524288 },
+      MAX_TITLE_BYTES: 300,
       getLimits: () => ({
         max_descriptor_bytes: 786432,
         max_response_bytes: 524288,
@@ -559,6 +560,67 @@ test("initialization forwards deployed limits and app exposes effective crypto l
   await context.service.initialize();
   assert.equal(effective, limits);
   assert.equal(context.service.getLimits(), limits);
+});
+
+test("failed initialization is retryable and publishes no configuration", async () => {
+  const served = {
+    deployment_id: b64(16),
+    ca_certificate: "YQ",
+    receipt_key_id: b64(32),
+    limits: { max_response_bytes: 1024 },
+  };
+  let requests = 0,
+    inits = 0;
+  const context = await service({
+    C: {
+      initCrypto: async () => {
+        if (++inits === 1) throw new Error("rejected");
+      },
+    },
+    request: async () => {
+      requests++;
+      return served;
+    },
+  });
+  await assert.rejects(context.service.initialize(), { message: "rejected" });
+  assert.equal(vm.runInContext("config", context), undefined);
+  assert.equal(await context.service.initialize(), served);
+  assert.equal(vm.runInContext("config", context), served);
+  assert.equal(await context.service.initialize(), served);
+  assert.deepEqual([requests, inits], [2, 2]);
+});
+
+test("concurrent initialization shares one request and resolves only after crypto is ready", async () => {
+  const served = {
+    deployment_id: b64(16),
+    ca_certificate: "YQ",
+    receipt_key_id: b64(32),
+    limits: { max_response_bytes: 1024 },
+  };
+  const ready = deferred();
+  let requests = 0,
+    inits = 0;
+  const context = await service({
+    C: {
+      initCrypto: async () => {
+        inits++;
+        await ready.promise;
+      },
+    },
+    request: async () => {
+      requests++;
+      return served;
+    },
+  });
+  let settled = 0;
+  const first = context.service.initialize().then(() => settled++),
+    second = context.service.initialize().then(() => settled++);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual([requests, inits, settled], [1, 1, 0]);
+  assert.equal(vm.runInContext("config", context), undefined);
+  ready.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual([requests, inits, settled], [1, 1, 2]);
 });
 
 test("rate-limited publication batch retains exact payload and cursor for resume", async () => {

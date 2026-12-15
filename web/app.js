@@ -14,6 +14,7 @@ import {
 
 let state,
   config,
+  initialization,
   generation = 0;
 let cookieMutations = Promise.resolve(),
   cookieCSRF,
@@ -103,25 +104,34 @@ const time = (x) =>
 const fail = () => {
   throw new APIError(
     "LOGIN_REQUIRED",
-    "Please sign in to unlock your encrypted workspace.",
+    "Sign in again to unlock your encrypted data.",
   );
 };
 function active() {
   return state || fail();
 }
-async function initialize() {
-  if (!config) {
-    config = await request("/api/public/config", { anonymous: true });
-    await C.initCrypto({
-      deploymentId: bytes(config.deployment_id),
-      origin: location.origin,
-      caCertificate: bytes(config.ca_certificate),
-      receiptKeys: config.receipt_keys,
-      receiptKeyId: bytes(config.receipt_key_id),
-      limits: config.limits,
-    });
-  }
-  return config;
+// Concurrent callers share one in-flight attempt. `config` is published only
+// after crypto accepts it, and a failed attempt is cleared so a retry works.
+function initialize() {
+  if (config) return Promise.resolve(config);
+  initialization ??= (async () => {
+    try {
+      const loaded = await request("/api/public/config", { anonymous: true });
+      await C.initCrypto({
+        deploymentId: bytes(loaded.deployment_id),
+        origin: location.origin,
+        caCertificate: bytes(loaded.ca_certificate),
+        receiptKeys: loaded.receipt_keys,
+        receiptKeyId: bytes(loaded.receipt_key_id),
+        limits: loaded.limits,
+      });
+      config = loaded;
+      return config;
+    } finally {
+      initialization = undefined;
+    }
+  })();
+  return initialization;
 }
 function checkGeneration(expectedGeneration, owner) {
   // Generation cancels prior session work; identity also rejects a replaced state
@@ -1347,6 +1357,9 @@ async function pendingSave(p, s = active(), expectedGeneration = generation) {
 }
 // Only the authenticated issuance copy is padded; local pending objects stay unchanged.
 export const getLimits = () => C.getLimits();
+export const MAX_TITLE_BYTES = C.MAX_TITLE_BYTES;
+// Matches the server's protocol.MaxPreparedMessageBytes.
+const MAX_PREPARED_MESSAGE_BYTES = 1024;
 function validateCompactPending(p, objectId) {
   const fail = () => {
     throw new APIError("INVALID_RESPONSE", "Invalid remote pending response.");
@@ -1387,7 +1400,7 @@ function validateCompactPending(p, objectId) {
     !encoded(p.requestId, 16) ||
     !encoded(p.descriptorHash, 32) ||
     typeof p.title !== "string" ||
-    new TextEncoder().encode(p.title).length > 300 ||
+    new TextEncoder().encode(p.title).length > C.MAX_TITLE_BYTES ||
     new TextDecoder().decode(new TextEncoder().encode(p.title)) !== p.title ||
     p.revision !== 1 ||
     !exact(p.authorization, [
@@ -1397,7 +1410,7 @@ function validateCompactPending(p, objectId) {
       "inverse",
     ]) ||
     !encoded(p.authorization.serial, 32) ||
-    !encoded(p.authorization.preparedMessage, 32, 4096) ||
+    !encoded(p.authorization.preparedMessage, 32, MAX_PREPARED_MESSAGE_BYTES) ||
     !encoded(p.authorization.blindedMessage, 384) ||
     !encoded(p.authorization.inverse, 384) ||
     !exact(p.encrypted, ["enc", "ciphertext"]) ||

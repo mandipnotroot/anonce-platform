@@ -146,10 +146,15 @@ export const DEFAULT_LIMITS = Object.freeze({
   max_choices: 100,
   max_choice_label_bytes: 1000,
 });
-export const getLimits = () =>
-  Object.freeze({ ...(config?.limits ?? DEFAULT_LIMITS) });
+export const MAX_TITLE_BYTES = 300;
+// Effective limits come from the server's public configuration; fail closed
+// until initCrypto has accepted them.
+export const getLimits = () => {
+  check(config, "NOT_INITIALIZED");
+  return Object.freeze({ ...config.limits });
+};
 function configuredLimits(limits) {
-  if (limits === undefined) return DEFAULT_LIMITS;
+  check(limits !== undefined && limits !== null, "INVALID_LIMITS");
   exactKeys(limits, Object.keys(DEFAULT_LIMITS));
   const minimums = {
     max_questions: 1,
@@ -873,7 +878,7 @@ export function validateReviewContent(content, { publish = false } = {}) {
 function validateContent(content, publish, limits) {
   exactKeys(content, ["v", "title", "description", "questions"]);
   check(content.v === 1, "INVALID_VERSION");
-  boundedText(content.title, 1, 300);
+  boundedText(content.title, 1, MAX_TITLE_BYTES);
   boundedText(content.description, 0, limits.max_description_bytes);
   validateQuestions(content.questions, publish, limits);
   check(

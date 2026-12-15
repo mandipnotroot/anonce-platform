@@ -100,6 +100,12 @@ export async function request(
       REQUEST_CONFLICT:
         "This request conflicts with a newer change. Refresh and try again.",
       REVISION_CONFLICT: "This review changed. Refresh before saving again.",
+      PUBLICATION_CONFLICT:
+        "Publishing could not continue because this review changed or another publish is in progress. Refresh and publish again.",
+      RECIPIENT_SET_CONFLICT:
+        "The encrypted keys did not match the members this review is being published to. Refresh and publish again.",
+      RECIPIENT_LIMIT:
+        "This organization needs at least one approved member, and at most 100,000, to publish a review.",
       CHALLENGE_USED: "This request was already used. Retry the action.",
       CLOSED: "This review is closed and cannot accept responses.",
       QUOTA_EXHAUSTED: "This review has reached its response limit.",

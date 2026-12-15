@@ -59,6 +59,7 @@ await c.initCrypto({
       receipt_public_key: b64(receiptPublicKey),
     },
   ],
+  limits: c.DEFAULT_LIMITS,
 });
 const descriptorBytes = c.utf8('{"synthetic_benchmark_descriptor":true}');
 const contentKey = await c.generateContentKey();

@@ -63,11 +63,17 @@ const init = {
   caCertificate: new Uint8Array(ca.rawData),
   receiptKeys,
   receiptKeyId,
+  limits: c.DEFAULT_LIMITS,
 };
 await c.initCrypto(init);
 test("limits require the complete safe public contract and return frozen copies", async () => {
   const isolated = await import("./crypto.js?limits");
-  assert.deepEqual(isolated.getLimits(), c.DEFAULT_LIMITS);
+  assert.throws(() => isolated.getLimits(), { message: "NOT_INITIALIZED" });
+  await assert.rejects(isolated.initCrypto({ ...init, limits: undefined }), {
+    message: "INVALID_LIMITS",
+  });
+  assert.throws(() => isolated.getLimits(), { message: "NOT_INITIALIZED" });
+  assert.equal(c.MAX_TITLE_BYTES, 300);
   assert.ok(Object.isFrozen(c.DEFAULT_LIMITS));
   const limits = {
     ...c.DEFAULT_LIMITS,
@@ -1158,6 +1164,8 @@ test("optional answers still have exact types and required prototype-name ids us
 
 test("RFC9474 randomized blind authorization roundtrip and malformed context/signature", async () => {
   const state = await c.prepareAuthorization({ descriptorBytes, descriptor });
+  // The server rejects prepared messages above protocol.MaxPreparedMessageBytes.
+  assert.ok(state.preparedMessage.length < 1024);
   assert.equal(state.serial.length, 32);
   assert.equal(state.inverse.length, 384);
   assert.equal(state.blindedMessage.length, 384);
