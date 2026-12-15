@@ -43,6 +43,18 @@ window.addEventListener("hashchange", () => {
   acknowledgedPhraseHash = location.hash;
   load();
 });
+// Image "error" events do not bubble; a capture-phase listener still sees
+// them. Hide a broken icon rather than showing its missing-image glyph,
+// keeping the space it already reserves so surrounding text does not shift.
+window.addEventListener(
+  "error",
+  (event) => {
+    const target = event.target;
+    if (target instanceof HTMLImageElement && target.classList.contains("icon"))
+      target.style.visibility = "hidden";
+  },
+  true,
+);
 const canCreateReviews = (organization) =>
   isApprovedOrganization(organization) &&
   ["owner", "admin", "reviewer"].includes(organization?.role);

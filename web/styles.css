@@ -248,6 +248,9 @@ a {
 .form-card {
   padding: var(--space-6);
 }
+/* A nested .question sits one spacing step below the .form-card padding that
+   contains it at every breakpoint: --space-6/--space-5 on desktop, and
+   --space-5/--space-4 once .card and .form-card step down on narrow screens. */
 .question {
   padding: var(--space-5);
   margin: 0 0 var(--space-4);
@@ -1491,6 +1494,9 @@ select:focus-visible {
   }
   .card {
     padding: var(--space-5);
+  }
+  .question {
+    padding: var(--space-4);
   }
   .share-box {
     align-items: stretch;

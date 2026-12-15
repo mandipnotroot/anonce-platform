@@ -27,6 +27,14 @@
 - Replace the response-loading placeholder with one closer to the size of the
   content it precedes, and apply reduced-motion handling where each animation
   is defined instead of only as an override.
+- Keep a nested review question's padding one spacing step below its
+  surrounding card at both desktop and mobile widths.
+
+### Fixed
+
+- Hide an icon image that fails to load instead of leaving a broken-image
+  glyph, keeping its reserved space so surrounding button and label text
+  does not shift.
 
 ## [0.1.0] - 2026-12-13
 
