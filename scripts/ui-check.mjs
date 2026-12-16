@@ -90,7 +90,7 @@ export const listPendingResponses=async()=>{pendingStarted++;if(failPending)thro
 export const createReview=async(input)=>{reviewCreates.push(input);return {id:"created-review",org_id:"org",title:"Draft review",status:"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[]}};
 export const updateReview=async(input)=>{reviewUpdates.push(input);if(failNextReviewUpdate){failNextReviewUpdate=false;throw new Error("Temporary save failure")}return {}};
 export const publishReview=async()=>({});
-export const prepareResponse=async()=>({pendingId:"pending-response"});
+export const prepareResponse=async({answers})=>{if(answers.some(a=>String(a.value).length>6000))throw Object.assign(new Error("RESPONSE_TOO_LARGE"),{code:"RESPONSE_TOO_LARGE",size:524300,limit:524288});return {pendingId:"pending-response"}};
 export const submitResponse=async()=>({status:"accepted",receipt:{version:1,signature:"mock-signed-receipt"}});
 export const lookupReceipt=async()=>({status:"accepted",receipt:{version:1,signature:"mock-signed-receipt"}});
 export const getReview=async({reviewId})=>({id:reviewId,org_id:reviewId==="review"?"other":"org",title:reviewId==="review"?"Demo review":"Draft review",description:"Share feedback",status:reviewId==="review"?"closed":"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[{id:"question-1",text:"What should change?",type:"text",required:true,options:[]}]});
@@ -1500,7 +1500,30 @@ try {
   });
   await page.getByRole("heading", { name: "Demo review" }).waitFor();
   await captures("response-form");
+  // An over-long answer is blocked inline, kept intact, and never cut.
+  const longAnswer = "界".repeat(6001);
+  await page.getByLabel("What should change?").fill(longAnswer);
+  await page.getByRole("button", { name: "Send response" }).click();
+  await page
+    .locator("#respond > .form-error")
+    .getByText("Your answers are too long to send.")
+    .waitFor();
+  assert.equal(
+    await page.getByLabel("What should change?").inputValue(),
+    longAnswer,
+    "the long answer is kept whole",
+  );
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "answer-0",
+    "focus moves to the longest answer",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Send response" }).isEnabled(),
+    true,
+  );
   await page.getByLabel("What should change?").fill("Clearer guidance");
+  assert.equal(await page.locator("#respond > .form-error").textContent(), "");
   await page.getByRole("button", { name: "Send response" }).click();
   await page
     .getByRole("heading", { name: "Response accepted", exact: true })

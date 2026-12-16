@@ -46,6 +46,45 @@ test("prepareResponse cannot persist A authorization under B after delayed encry
   assert.equal(writes, 0);
 });
 
+test("an oversized response is rejected before any authorization or pending record exists", async () => {
+  let writes = 0,
+    authorizations = 0;
+  const posts = [];
+  const context = await service({
+    request: async (path, options) => {
+      if (options?.method === "POST") posts.push(path);
+      return {};
+    },
+    saveSealed: async () => writes++,
+    C: {
+      openDescriptorContent: async () => ({ title: "T", questions: [] }),
+      encryptResponse: async () => {
+        throw Object.assign(new Error("RESPONSE_TOO_LARGE"), {
+          code: "RESPONSE_TOO_LARGE",
+          size: 524300,
+          limit: 524288,
+        });
+      },
+      prepareAuthorization: async () => {
+        authorizations++;
+        return {};
+      },
+    },
+  });
+  vm.runInContext(
+    `publicDescriptor=async()=>({descriptor:{},descriptorBytes:new Uint8Array()});
+    memberContentKey=async()=>new Uint8Array(32);`,
+    context,
+  );
+  await assert.rejects(
+    context.service.prepareResponse({ reviewId: b64(16), answers: [] }),
+    { code: "RESPONSE_TOO_LARGE", size: 524300, limit: 524288 },
+  );
+  assert.equal(authorizations, 0);
+  assert.equal(writes, 0);
+  assert.deepEqual(posts, []);
+});
+
 for (const phase of ["descriptor", "issuance"]) {
   test(`finishPending canceled during ${phase} cannot spend B quota or persist A authorization`, async () => {
     const entered = deferred(),

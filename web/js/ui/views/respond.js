@@ -13,7 +13,7 @@ const REQUIRED_MARK =
 
 function answerControls(q, i) {
   if (q.type === "text")
-    return `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>`;
+    return `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""}></textarea>`;
   const inputType = q.type === "multiple" ? "checkbox" : "radio";
   const options = (q.options || [])
     .map(
@@ -29,7 +29,7 @@ function answerControls(q, i) {
   );
 }
 function respondMarkup(r, questions) {
-  return `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. You can respond only while the review is open and within its response limit.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError()}<div class="form-actions"><button class="button" type="submit" data-busy="Sending…">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`;
+  return `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. You can respond only while the review is open and within its response limit.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError(true)}<div class="form-actions"><button class="button" type="submit" data-busy="Sending…">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`;
 }
 // A required "choose multiple" group has no native required rule, so its
 // validity is reported by hand.
@@ -97,6 +97,35 @@ function showPending(box, pendingId, isCurrent) {
     }
   };
 }
+// The whole encrypted response has a size limit. The crypto layer measures it
+// exactly and reports the code with the size and limit; say so in plain words
+// and keep what was typed.
+export function responseTooLargeMessage(error) {
+  const over = error.size - error.limit;
+  const detail =
+    Number.isFinite(over) && over > 0
+      ? ` Your answers are ${over.toLocaleString("en-US")} bytes over the limit of ${error.limit.toLocaleString("en-US")} bytes.`
+      : "";
+  return `Your answers are too long to send.${detail} Shorten them and try again. Letters outside basic English use up to 4 bytes each.`;
+}
+function showResponseTooLarge(error) {
+  const form = document.querySelector("#respond");
+  const message = form.querySelector(":scope > .form-error");
+  message.textContent = responseTooLargeMessage(error);
+  const clear = () => {
+    message.textContent = "";
+    form.removeEventListener("input", clear);
+  };
+  form.addEventListener("input", clear);
+  const longest = [...form.querySelectorAll("textarea")].sort(
+    (a, b) => b.value.length - a.value.length,
+  )[0];
+  if (longest) longest.focus();
+  else {
+    message.tabIndex = -1;
+    message.focus();
+  }
+}
 function bindResponseSubmit(id, questions, isCurrent) {
   bind("#respond", async (fd) => {
     const answers = questions.map((q, i) => ({
@@ -114,7 +143,9 @@ function bindResponseSubmit(id, questions, isCurrent) {
       result = await api.submitResponse({ pendingId: p.pendingId });
       if (!isCurrent()) return;
     } catch (e) {
-      if (isCurrent()) toast(say(e));
+      if (!isCurrent()) return;
+      if (e?.code === "RESPONSE_TOO_LARGE") showResponseTooLarge(e);
+      else toast(say(e));
       return;
     }
     const box = document.querySelector("#receipt");

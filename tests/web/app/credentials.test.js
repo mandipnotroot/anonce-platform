@@ -121,3 +121,45 @@ for (const operation of ["changePassword", "rotateRecovery", "recover"]) {
     assert.equal(context.hasActiveState(), true);
   });
 }
+
+test("recovery with an unknown email or a wrong phrase gives one non-revealing message", async () => {
+  // Both end in the same 401 invalid_credentials from the session request.
+  const { context } = await credentialService();
+  vm.runInContext(
+    `globalThis.APIError=class extends Error{constructor(code,message,fields,status){super(message);this.code=code;this.status=status}};
+    sessionStart=async()=>{throw Object.assign(new Error("Email or password is incorrect."),{code:"INVALID_CREDENTIALS",status:401})};`,
+    context,
+  );
+  const input = { email: "nobody@example.test", words: "x", newPassword: "y" };
+  const failures = [];
+  for (let attempt = 0; attempt < 2; attempt++)
+    failures.push(
+      await context.credentialOperations.recover(input).catch((e) => e),
+    );
+  for (const failure of failures) {
+    assert.equal(failure.code, "INVALID_CREDENTIALS");
+    assert.equal(failure.status, 401);
+    assert.equal(failure.message, "Email or recovery phrase is incorrect.");
+    assert.doesNotMatch(failure.message, /password|account|exist|found/i);
+  }
+});
+
+test("a malformed recovery phrase is explained locally without a server request", async () => {
+  const { context, mutations } = await credentialService();
+  vm.runInContext(
+    `globalThis.APIError=class extends Error{constructor(code,message){super(message);this.code=code}};
+    C.deriveRecovery=async()=>{throw Object.assign(new Error("INVALID_RECOVERY"),{name:"CryptoError",code:"INVALID_RECOVERY"})};`,
+    context,
+  );
+  await assert.rejects(
+    context.credentialOperations.recover({
+      email: "member@example.test",
+      words: "one two",
+      newPassword: "long enough password",
+    }),
+    (e) =>
+      e.message ===
+      "Enter all 12 words of your recovery phrase, separated by single spaces.",
+  );
+  assert.deepEqual(mutations, []);
+});

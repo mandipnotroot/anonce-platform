@@ -3,6 +3,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import {
+  CryptoError,
   check,
   decode,
   encodeContext,
@@ -89,10 +90,15 @@ export async function encryptResponse({
         answers,
       }),
     );
-    check(
-      plaintext.length + 16 <= getLimits().max_response_bytes,
-      "RESPONSE_TOO_LARGE",
-    );
+    // The ciphertext is the plaintext plus the 16-byte AEAD tag. Report the
+    // exact size and limit so a caller can tell the author how much to cut.
+    const size = plaintext.length + 16,
+      limit = getLimits().max_response_bytes;
+    if (size > limit)
+      throw Object.assign(new CryptoError("RESPONSE_TOO_LARGE"), {
+        size,
+        limit,
+      });
     const publicKey = await suite.kem.deserializePublicKey(
       decode(descriptor.recipient_public_key, 32),
     );

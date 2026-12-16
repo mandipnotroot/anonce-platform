@@ -648,3 +648,95 @@ test("respond submit and retry completions respect route invalidation", async ()
   await current.submit();
   assert.equal(current.nodes.get("#receipt").innerHTML, "receipt");
 });
+
+test("text answers are never cut by the browser: no maxlength on the answer field", () => {
+  assert.doesNotMatch(sourceOf("views/respond.js"), /maxlength/);
+});
+
+async function tooLargeHarness({ prepare }) {
+  const typed = "界".repeat(6000);
+  const listeners = [];
+  const answers = [];
+  const textarea = {
+    value: typed,
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  };
+  const shorter = { value: "short", focus() {} };
+  const message = {
+    textContent: "",
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  };
+  const form = {
+    hidden: false,
+    addEventListener(name, fn) {
+      if (name === "input") listeners.push(fn);
+    },
+    removeEventListener() {},
+    querySelector: () => message,
+    querySelectorAll: (selector) =>
+      selector === "textarea" ? [shorter, textarea] : [],
+  };
+  const h = respondHarness(
+    {
+      getReview: async () => ({
+        title: "R",
+        questions: [{ id: "q", type: "text", required: false }],
+      }),
+      prepareResponse: async (input) => {
+        answers.push(input.answers[0].value);
+        return prepare();
+      },
+      submitResponse: async () => ({ status: "accepted", receipt: {} }),
+    },
+    {
+      toast: () => h.notices.push("toast"),
+    },
+  );
+  h.nodes.set("#respond", form);
+  h.nodes.set("#receipt", { innerHTML: "" });
+  const { renderRespond } = await loadModule("views/respond.js", {
+    globals: h.globals,
+  });
+  await renderRespond("review", () => true);
+  return { h, typed, answers, textarea, message, listeners };
+}
+
+test("an over-long response shows a plain message, keeps the text, and clears on edit", async () => {
+  const error = Object.assign(new Error("RESPONSE_TOO_LARGE"), {
+    code: "RESPONSE_TOO_LARGE",
+    size: 524300,
+    limit: 524288,
+  });
+  const t = await tooLargeHarness({
+    prepare: async () => {
+      throw error;
+    },
+  });
+  await t.h.submit({ get: () => t.typed, getAll: () => [] });
+  assert.equal(t.answers[0], t.typed, "the full text is submitted, not cut");
+  assert.match(t.message.textContent, /too long to send/);
+  assert.match(
+    t.message.textContent,
+    /12 bytes over the limit of 524,288 bytes/,
+  );
+  assert.equal(t.textarea.value, t.typed, "typed text stays intact");
+  assert.equal(t.textarea.focused, true, "the longest answer takes focus");
+  assert.deepEqual(t.h.notices, [], "the message is inline, not a toast");
+  assert.equal(t.h.nodes.get("#receipt").innerHTML, "");
+  t.listeners[0]();
+  assert.equal(t.message.textContent, "", "editing clears the message");
+  // The form is re-enabled: a later send goes through again.
+  const ok = await tooLargeHarness({
+    prepare: async () => ({ pendingId: "p" }),
+  });
+  await ok.h.submit({ get: () => ok.typed, getAll: () => [] });
+  assert.equal(ok.answers[0].length, 6000);
+  assert.equal(ok.message.textContent, "");
+  assert.equal(ok.h.nodes.get("#receipt").innerHTML, "receipt");
+});

@@ -140,3 +140,44 @@ test("optional answers still have exact types and required prototype-name ids us
     });
   }
 });
+
+test("RESPONSE_TOO_LARGE is exact at the limit, in UTF-8 bytes, and reports size and limit", async () => {
+  const two = await withQuestions(
+    ["q0", "q1"].map((id) => ({
+      id,
+      type: "text",
+      label: "Text",
+      required: false,
+      choices: [],
+    })),
+  );
+  // q0 is filler; q1 carries the text under test.
+  const filler = "x".repeat(400000);
+  const seal = (text) =>
+    c.encryptResponse({ ...two, answers: { q0: filler, q1: text } });
+  const tooLarge = (text) =>
+    seal(text).then(
+      () => null,
+      (e) => e,
+    );
+  // Learn the fixed JSON overhead from a deliberately oversized answer.
+  const probe = await tooLarge("x".repeat(200000));
+  assert.equal(probe.code, "RESPONSE_TOO_LARGE");
+  assert.equal(probe.limit, 524288);
+  const fits = probe.limit - (probe.size - 200000);
+  // A text answer far beyond 5000 characters is accepted whole.
+  assert.ok((await seal("x".repeat(20000))).ciphertext.length > 420000);
+  // Exactly at the limit passes; one byte over fails with the exact excess.
+  const atLimit = await seal("x".repeat(fits));
+  assert.equal(atLimit.ciphertext.length, probe.limit);
+  const over = await tooLarge("x".repeat(fits + 1));
+  assert.equal(over.code, "RESPONSE_TOO_LARGE");
+  assert.equal(over.size - over.limit, 1);
+  // Multi-byte text is measured in bytes: "界" is 3 bytes, one character.
+  const multiAt = await seal("x".repeat(fits - 3) + "界");
+  assert.equal(multiAt.ciphertext.length, probe.limit);
+  const multiOver = await tooLarge("x".repeat(fits - 2) + "界");
+  assert.equal(multiOver.code, "RESPONSE_TOO_LARGE");
+  assert.equal(multiOver.size - multiOver.limit, 1);
+  assert.ok(multiOver instanceof CryptoError);
+});

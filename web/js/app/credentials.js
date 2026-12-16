@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Password change, recovery rotation and account recovery.
 import * as C from "../../dist/crypto.bundle.js";
-import { request, toWire } from "../lib/api.js";
+import { APIError, request, toWire } from "../lib/api.js";
 import { random, id, bytes, wipe } from "./util.js";
 import {
   store,
@@ -135,7 +135,9 @@ export async function loginAfterCredentialChange(options, expectedGeneration) {
     return null;
   }
 }
-export async function recover({ email, words, newPassword }) {
+// Unknown email and wrong phrase both end in the same sign-in failure, so the
+// text must be the same too and say nothing about whether an account exists.
+async function recoverWithPhrase({ email, words, newPassword }) {
   const expectedGeneration = ++store.generation;
   await initialize();
   checkGeneration(expectedGeneration);
@@ -233,4 +235,23 @@ export async function recover({ email, words, newPassword }) {
     recoveryWords: cr.recovery.words.split(" "),
     ...(!nextSession ? { reauthenticationRequired: true } : {}),
   };
+}
+export async function recover(input) {
+  try {
+    return await recoverWithPhrase(input);
+  } catch (e) {
+    if (e?.code === "INVALID_CREDENTIALS")
+      throw new APIError(
+        e.code,
+        "Email or recovery phrase is incorrect.",
+        undefined,
+        e.status,
+      );
+    if (e?.name === "CryptoError" && e.code === "INVALID_RECOVERY")
+      throw new APIError(
+        e.code,
+        "Enter all 12 words of your recovery phrase, separated by single spaces.",
+      );
+    throw e;
+  }
 }

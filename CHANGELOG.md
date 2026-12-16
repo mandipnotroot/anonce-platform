@@ -85,6 +85,8 @@
 
 ### Fixed
 
+- Text answers are no longer silently cut off at 5,000 characters; responses over
+  the configured size limit show an error and keep the typed text.
 - Show a newly created invite link in view, focus and select it, and copy it
   automatically. When the browser blocks copying, the link stays selected and
   the message asks for a manual copy. An invite response without a token now
@@ -132,6 +134,12 @@
 
 ### Security
 
+- Pre-sign-in endpoints no longer reveal whether an email or account is
+  registered: `auth/params`, login challenges, and sign-in return deterministic
+  decoys (HMAC under a dedicated derived key) for unknown accounts, and a failed
+  sign-in is identical for unknown and wrong-signature cases. Registration still
+  returns `email_exists`; see [SECURITY.md](SECURITY.md) for residual limits.
+  Database errors on these paths now return server errors, not 404 or 401.
 - Expired authentication challenges are pruned.
 - Sign-in and recovery parameter lookups omit credentials.
 - Additional in-memory key material is cleared after use. JavaScript cannot
