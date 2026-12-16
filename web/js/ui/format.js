@@ -23,16 +23,24 @@ export function dt(v) {
         .toISOString()
         .slice(0, 16);
 }
-export function formatReceiptTime(value) {
+// Receipts carry Unix seconds. Show the UTC calendar date only, so the result
+// never depends on the viewer's time zone.
+const DATE_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+export function formatReceiptDate(value) {
   if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value))
-    return "Acceptance time unavailable";
+    return "Acceptance date unavailable";
   const seconds = BigInt(value);
   if (seconds > 8640000000000n)
     return `Unix time ${value} (outside display range)`;
   const date = new Date(Number(seconds) * 1000);
   return Number.isNaN(date.getTime())
     ? `Unix time ${value}`
-    : date.toLocaleString();
+    : DATE_FORMAT.format(date);
 }
 export function countText(value) {
   if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value)) return value;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { deferred, fakeButton, loadModule, sourceOf } from "./helpers.mjs";
 
 const resultsGlobals = (extra = {}) => ({
@@ -380,12 +381,9 @@ test("response-results retry preserves the originating load guard", async () => 
 });
 
 for (const [label, item, expected] of [
-  [
-    "Unix seconds",
-    { acceptedAt: "1735689600" },
-    new Date(1735689600 * 1000).toLocaleString(),
-  ],
-  ["epoch", { acceptedAt: "0" }, new Date(0).toLocaleString()],
+  ["UTC day start", { acceptedAt: "1735689600" }, "2025-01-01"],
+  ["last second of a UTC day", { acceptedAt: "1735689599" }, "2024-12-31"],
+  ["epoch", { acceptedAt: "0" }, "1970-01-01"],
   [
     "out-of-display-range uint64",
     { acceptedAt: "18446744073709551615" },
@@ -394,7 +392,7 @@ for (const [label, item, expected] of [
   [
     "malformed timestamp",
     { acceptedAt: "not-a-time" },
-    "Acceptance time unavailable",
+    "Acceptance date unavailable",
   ],
   ["absent timestamp", {}, ""],
 ]) {
@@ -413,6 +411,29 @@ for (const [label, item, expected] of [
       html.match(/<span class="help">([^<]*)<\/span>/)?.[1],
       expected,
     );
+  });
+}
+
+for (const zone of [
+  "Pacific/Kiritimati",
+  "Pacific/Pago_Pago",
+  "America/Los_Angeles",
+  "UTC",
+]) {
+  test(`receipt date does not shift in ${zone}`, () => {
+    const script = `
+      import { formatReceiptDate } from ${JSON.stringify(new URL("../../../web/js/ui/format.js", import.meta.url).href)};
+      console.log(JSON.stringify(["1735689599", "1735689600", "1735775999"].map(formatReceiptDate)));`;
+    const out = execFileSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { env: { ...process.env, TZ: zone }, encoding: "utf8" },
+    );
+    assert.deepEqual(JSON.parse(out), [
+      "2024-12-31",
+      "2025-01-01",
+      "2025-01-01",
+    ]);
   });
 }
 
@@ -739,4 +760,15 @@ test("an over-long response shows a plain message, keeps the text, and clears on
   assert.equal(ok.answers[0].length, 6000);
   assert.equal(ok.message.textContent, "");
   assert.equal(ok.h.nodes.get("#receipt").innerHTML, "receipt");
+});
+
+test("receipt notice shows the UTC acceptance date only and has no time promise", async () => {
+  const { receiptHTML } = await loadModule("components/receipt.js", {
+    real: ["format.js"],
+    globals: {},
+  });
+  const html = receiptHTML({ accepted_at: "1735689600" });
+  assert.match(html, /Accepted on <time>2025-01-01<\/time>/);
+  assert.doesNotMatch(receiptHTML({ accepted_at: "x" }), /<time>/);
+  assert.match(receiptHTML(null), /Acceptance date unavailable/);
 });

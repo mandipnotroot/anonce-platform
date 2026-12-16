@@ -146,7 +146,7 @@ test("results and exports reject A plaintext after delayed response decryption",
     vm.runInContext(
       `publicDescriptor=async()=>({});
       reviewKeys=async()=>({contentKey:new Uint8Array(32),privateKey:new Uint8Array(32)});
-      verifyEnvelopeReceipt=async()=>({receipt_id:'receipt'});`,
+      verifyEnvelopeReceipt=async()=>({receipt_id:'receipt',accepted_at:'1735689600'});`,
       context,
     );
     const work = exportResult
@@ -163,6 +163,9 @@ async function responseService({
   networkFailure = false,
   keyFailure = false,
   descriptorFailure = false,
+  acceptedAt = "1735732800",
+  verified = [],
+  sent = [],
 } = {}) {
   const context = await service({
     C: {
@@ -178,7 +181,11 @@ async function responseService({
       hashBytes: async () => new Uint8Array(32),
       responseHash: async () => new Uint8Array(32),
       getReceiptTrust: () => ({}),
-      verifyReceipt: async ({ receipt }) => receipt,
+      verifyReceipt: async ({ receipt }) => {
+        verified.push(structuredClone(receipt));
+        if (acceptedAt === "forged") throw Error("signature");
+        return receipt;
+      },
       openVaultObject: async () => {
         if (keyFailure) throw Error("key");
         return new TextEncoder().encode(
@@ -206,16 +213,15 @@ async function responseService({
         return { descriptor: "e30", descriptor_signature: "" };
       if (path === "/api/member/vault") return { objects: [{}] };
       if (networkFailure) throw Error("network");
-      return {
-        items: [1, 2, 3].map((n) => ({
-          id: String(n),
-          accepted_at: "untrusted",
-          receipt: { receipt_id: String(n), accepted_at: "today" },
-          enc: "YQ",
-          ciphertext: Buffer.from([n]).toString("base64url"),
-        })),
-        next: null,
-      };
+      const items = [1, 2, 3].map((n) => ({
+        id: String(n),
+        accepted_at: "untrusted",
+        receipt: { receipt_id: String(n), accepted_at: acceptedAt },
+        enc: "YQ",
+        ciphertext: Buffer.from([n]).toString("base64url"),
+      }));
+      sent.push(...items);
+      return { items, next: null };
     },
   });
   context.setReviewKeys(async () => {
@@ -235,7 +241,7 @@ test("mixed responses retain readable answers and report unreadable records in J
   for (const item of result.items.slice(1))
     assert.deepEqual(item, {
       id: item.id,
-      acceptedAt: "today",
+      acceptedAt: "1735689600",
       status: "invalid",
       error: "RESPONSE_UNREADABLE",
       answers: [],
@@ -279,4 +285,49 @@ test("invalid export format fails before accessing secrets", async () => {
     app.exportResponses({ reviewId: "x", format: "html" }),
     (e) => e.code === "INVALID_FORMAT",
   );
+});
+
+test("exact-second receipts verify unchanged and only the UTC day is listed and exported", async () => {
+  const verified = [],
+    sent = [];
+  const context = await responseService({ verified, sent });
+  const result = await context.service.listResponses({ reviewId: "Yw" });
+  // Verification and the stored receipt keep the exact seconds.
+  assert.equal(verified.length, 3);
+  for (const receipt of verified)
+    assert.equal(receipt.accepted_at, "1735732800");
+  for (const item of sent) assert.equal(item.receipt.accepted_at, "1735732800");
+  for (const item of result.items) assert.equal(item.acceptedAt, "1735689600");
+  const exported = async (format) =>
+    (
+      await context.service.exportResponses({ reviewId: "Yw", format })
+    ).blob.text();
+  const json = JSON.parse(await exported("json"));
+  assert.deepEqual(
+    json.map((item) => item.acceptedAt),
+    ["1735689600", "1735689600", "1735689600"],
+  );
+  const csv = await exported("csv");
+  assert.ok(csv.includes('"1","1735689600","valid"'));
+  assert.ok(!csv.includes("1735732800"));
+  assert.ok(!JSON.stringify(json).includes("1735732800"));
+});
+
+test("day rounding is exact across the full uint64 range and day-aligned values are unchanged", async () => {
+  const cases = [
+    ["0", "0"],
+    ["86399", "0"],
+    ["86400", "86400"],
+    ["1735689600", "1735689600"],
+    ["1735775999", "1735689600"],
+    // Beyond 2^53: every digit must survive.
+    ["9007199254740993", "9007199254713600"],
+    ["18446744073709551615", "18446744073709526400"],
+  ];
+  for (const [seconds, day] of cases) {
+    const context = await responseService({ acceptedAt: seconds });
+    const { items } = await context.service.listResponses({ reviewId: "Yw" });
+    assert.equal(items[0].acceptedAt, day, seconds);
+    assert.equal(BigInt(day) % 86400n, 0n);
+  }
 });

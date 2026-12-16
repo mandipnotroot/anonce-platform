@@ -8,7 +8,7 @@ import {
 } from "../components/icons.js";
 import { toast } from "../components/toast.js";
 import { downloadBlob } from "../dom.js";
-import { esc, formatReceiptTime, say } from "../format.js";
+import { esc, formatReceiptDate, say } from "../format.js";
 
 const LOAD_MORE =
   '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>';
@@ -36,7 +36,7 @@ function responseCard(item, index, questions) {
         `<div class="question-preview"><strong>Answer</strong><p class="answer-copy">${esc(Array.isArray(a.value) ? a.value.join(", ") : (a.value ?? ""))}</p></div>`,
     )
     .join("");
-  return `<article class="card form-card response-content-card"><div class="question-top"><strong>Response ${index + 1}</strong><span class="help">${item.acceptedAt ? esc(formatReceiptTime(item.acceptedAt)) : ""}</span></div>${body}${extra}</article>`;
+  return `<article class="card form-card response-content-card"><div class="question-top"><strong>Response ${index + 1}</strong><span class="help">${item.acceptedAt ? esc(formatReceiptDate(item.acceptedAt)) : ""}</span></div>${body}${extra}</article>`;
 }
 export function renderResponseResults(result, error, r) {
   if (error)

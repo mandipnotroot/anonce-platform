@@ -55,6 +55,12 @@ export async function prepareResponse({ reviewId, answers }) {
   checkGeneration(expectedGeneration, s);
   return { pendingId };
 }
+// Receipts issued before day rounding carry exact seconds. They are verified
+// unchanged; only the verified value shown and exported is rounded down to
+// 00:00 UTC.
+const DAY_SECONDS = 86400n;
+const dayStart = (seconds) =>
+  String((BigInt(seconds) / DAY_SECONDS) * DAY_SECONDS);
 export async function listResponses({ reviewId, after }) {
   const s = active();
   const expectedGeneration = store.generation;
@@ -77,7 +83,7 @@ export async function listResponses({ reviewId, after }) {
       const receipt = await verifyEnvelopeReceipt(p, item, item.receipt);
       if (item.id !== receipt.receipt_id)
         throw new Error("Receipt identifier mismatch");
-      acceptedAt = receipt.accepted_at;
+      acceptedAt = dayStart(receipt.accepted_at);
       const decoded = await C.decryptResponse({
         ...p,
         recipientPrivateKey: privateKey,

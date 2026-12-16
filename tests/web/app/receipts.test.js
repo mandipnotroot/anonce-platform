@@ -48,7 +48,7 @@ const portableReceipt = {
   descriptor_hash: "ZA",
   issuer_key_id: "ZQ",
   response_hash: "Zg",
-  accepted_at: "123",
+  accepted_at: "1735689600",
   receipt_key_id: "Zw",
   signature: "aA",
 };
@@ -173,7 +173,7 @@ test("reviewer rejects receipt and identifier mismatches before decrypting", asy
                 items: [
                   {
                     id: "Yg",
-                    accepted_at: "forged",
+                    accepted_at: "1735689600",
                     enc: "YQ",
                     ciphertext: "Yg",
                     receipt: portableReceipt,
