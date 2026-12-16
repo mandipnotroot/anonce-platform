@@ -367,6 +367,10 @@ func (s *Server) reviewState(w http.ResponseWriter, r *http.Request, del bool) {
 		fail(w, e)
 		return
 	}
+	if !del {
+		// The close is committed; purging issuances happens separately and never delays it.
+		s.wakeCleanup()
+	}
 	write(w, 200, result)
 }
 

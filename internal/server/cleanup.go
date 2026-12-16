@@ -31,10 +31,10 @@ var cleanupSteps = []cleanupStep{
 	{"invites", "DELETE FROM member.invites WHERE id_hash IN (SELECT id_hash FROM member.invites WHERE expires_at<=now() LIMIT $1 FOR UPDATE SKIP LOCKED)"},
 }
 
-// StartCleanup runs a cleanup pass now and then about once a minute until ctx
-// is cancelled or the returned stop function is called. stop cancels the
-// worker and waits for it to finish, so it must run before Close. It is safe to
-// call more than once.
+// StartCleanup runs a cleanup pass now, then about once a minute and after
+// each wake-up, until ctx is cancelled or the returned stop function is
+// called. stop cancels the worker and waits for it to finish, so it must run
+// before Close. It is safe to call more than once.
 func (s *Server) StartCleanup(ctx context.Context) (stop func()) {
 	return s.startCleanup(ctx, cleanupInterval)
 }
@@ -52,6 +52,8 @@ func (s *Server) startCleanup(ctx context.Context, interval time.Duration) (stop
 				return
 			case <-ticker.C:
 				s.cleanup(ctx, cleanupSteps)
+			case <-s.cleanupWake:
+				s.cleanup(ctx, cleanupSteps)
 			}
 		}
 	})
@@ -59,6 +61,14 @@ func (s *Server) startCleanup(ctx context.Context, interval time.Duration) (stop
 		cancel()
 		wg.Wait()
 	})
+}
+
+// logCleanupFailure logs only the step name: database errors can carry row
+// values. Cancellation of the worker is not a failure.
+func logCleanupFailure(parent context.Context, name string) {
+	if parent.Err() == nil {
+		log.Printf("cleanup step failed: %s", name)
+	}
 }
 
 // cleanup is one bounded pass. Each step deletes in batches of cleanupBatch,
@@ -72,14 +82,23 @@ func (s *Server) cleanup(parent context.Context, steps []cleanupStep) {
 		for range cleanupMaxBatches {
 			tag, e := s.member.Exec(ctx, step.query, cleanupBatch)
 			if e != nil {
-				if parent.Err() == nil {
-					log.Printf("cleanup step failed: %s", step.name)
-				}
+				logCleanupFailure(parent, step.name)
 				break
 			}
 			if tag.RowsAffected() < cleanupBatch {
 				break
 			}
 		}
+	}
+	// Last, with its own timeout, so it cannot starve the steps above.
+	s.purgeClosedReviews(parent)
+}
+
+// wakeCleanup asks a running worker for a prompt pass. It never blocks and is
+// a no-op while a wake-up is already pending or no worker is running.
+func (s *Server) wakeCleanup() {
+	select {
+	case s.cleanupWake <- struct{}{}:
+	default:
 	}
 }

@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
@@ -102,10 +103,14 @@ func TestIntegrationQuotaPerMemberTwoAndCloseRace(t *testing.T) {
 		u   *testUser
 		env envelope
 	}
+	type pendingRef struct{ account, id string }
+	var pending []pendingRef
 	jobs := []job{}
 	for _, actor := range []*testUser{u, other} {
 		for range 3 {
-			p := map[string]any{"request_id": protocol.ID(), "issuer_key_id": v["issuer_key_id"], "blinded_message": protocol.B64(blinded), "pending_state": vaultWrite{"0", fakePendingObject()}}
+			w := vaultWrite{"0", fakePendingObject()}
+			pending = append(pending, pendingRef{actor.id, w.Object.ID})
+			p := map[string]any{"request_id": protocol.ID(), "issuer_key_id": v["issuer_key_id"], "blinded_message": protocol.B64(blinded), "pending_state": w}
 			jobs = append(jobs, job{actor, signed(t, s, h, actor, "issue", p, false)})
 		}
 	}
@@ -134,14 +139,44 @@ func TestIntegrationQuotaPerMemberTwoAndCloseRace(t *testing.T) {
 	if _, e = s.member.Exec(ctx, "UPDATE member.reviews SET max_responses=3 WHERE id=$1", id); e != nil {
 		t.Fatal(e)
 	}
-	issueEnv := signed(t, s, h, u, "issue", map[string]any{"request_id": protocol.ID(), "issuer_key_id": v["issuer_key_id"], "blinded_message": protocol.B64(blinded), "pending_state": vaultWrite{"0", fakePendingObject()}}, false)
+	racing := vaultWrite{"0", fakePendingObject()}
+	pending = append(pending, pendingRef{u.id, racing.Object.ID})
+	issueEnv := signed(t, s, h, u, "issue", map[string]any{"request_id": protocol.ID(), "issuer_key_id": v["issuer_key_id"], "blinded_message": protocol.B64(blinded), "pending_state": racing}, false)
 	closeEnv := signed(t, s, h, u, "review-close", revisionRequest{protocol.ID(), "1"}, false)
 	var issueResponse, closeResponse *httptest.ResponseRecorder
 	wg.Go(func() { issueResponse = request(h, "POST", path+"/issuances", issueEnv, u) })
 	wg.Go(func() { closeResponse = request(h, "POST", path+"/close", closeEnv, u) })
+	// Purge passes race the issuance and the close; they only touch the review once it is closed.
+	for range 3 {
+		wg.Go(func() {
+			for range 5 {
+				s.purgeClosedReviews(context.Background())
+			}
+		})
+	}
 	wg.Wait()
 	result(t, closeResponse, 200)
 	if issueResponse.Code != 200 && issueResponse.Code != 410 {
 		t.Fatalf("close/issue %d %s", issueResponse.Code, issueResponse.Body.String())
+	}
+	s.purgeClosedReviews(ctx)
+	var remaining int
+	if e := s.member.QueryRow(ctx, "SELECT count(*) FROM member.issuances WHERE review_id=$1", id).Scan(&remaining); e != nil || remaining != 0 {
+		t.Fatalf("issuances remain after purge: %d %v", remaining, e)
+	}
+	for _, ref := range pending {
+		if e := s.member.QueryRow(ctx, "SELECT count(*) FROM member.vault_objects WHERE account_id=$1 AND id=$2", ref.account, ref.id).Scan(&remaining); e != nil || remaining != 0 {
+			t.Fatalf("pending object remains after purge: %d %v", remaining, e)
+		}
+	}
+	wantIssued := "4"
+	if issueResponse.Code == 200 {
+		wantIssued = "5"
+	}
+	if got := result(t, request(h, "GET", path, nil, u), 200); got["issued_count"] != wantIssued {
+		t.Fatalf("issued_count %v, want %s", got["issued_count"], wantIssued)
+	}
+	if e := s.member.QueryRow(ctx, "SELECT count(*) FROM member.vault_objects WHERE account_id=$1 AND id=$2", u.id, id).Scan(&remaining); e != nil || remaining != 1 {
+		t.Fatalf("review object lost: %d %v", remaining, e)
 	}
 }

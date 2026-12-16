@@ -12,6 +12,7 @@ import (
 	"errors"
 	"github.com/cloudflare/circl/blindsign/blindrsa"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -428,6 +429,25 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	}
 	closeEnv := signed(t, s, h, u, "review-close", revisionRequest{protocol.ID(), "3"}, false)
 	result(t, request(h, "POST", path+"/close", closeEnv, u), 200)
+	// Closing with no worker running returns normally. A pass then purges issuances and
+	// their pending objects, while counters, receipts and submissions stay intact.
+	s.purgeClosedReviews(ctx)
+	pendingID := requests[success].payload["pending_state"].(vaultWrite).Object.ID
+	var leftover int
+	if e := s.member.QueryRow(ctx, "SELECT (SELECT count(*) FROM member.issuances WHERE review_id=$1)+(SELECT count(*) FROM member.vault_objects WHERE account_id=$2 AND id=$3)", id, u.id, pendingID).Scan(&leftover); e != nil || leftover != 0 {
+		t.Fatalf("closed review kept issuance state: %d %v", leftover, e)
+	}
+	if got := result(t, request(h, "GET", path, nil, u), 200); got["issued_count"] != "1" || got["accepted_count"] != "1" {
+		t.Fatalf("purge changed counters: %v", got)
+	}
+	result(t, request(h, "GET", path+"/issuances/"+requests[success].payload["request_id"].(string), nil, u), 404)
+	if got := result(t, request(h, "POST", path+"/issuances", signed(t, s, h, u, "issue", requests[success].payload, false), u), 410); got["error"].(map[string]any)["code"] != "closed" {
+		t.Fatalf("issue retry after purge: %v", got)
+	}
+	fresh := map[string]any{}
+	maps.Copy(fresh, requests[success].payload)
+	fresh["request_id"] = protocol.ID()
+	result(t, request(h, "POST", path+"/issuances", signed(t, s, h, u, "issue", fresh, false), u), 410)
 	closedRetry, e := protocol.ParseReceipt(request(h, "POST", "/api/anon/submissions", sub, nil).Body.Bytes())
 	if e != nil || closedRetry != storedReceipt {
 		t.Fatalf("retry after close did not return the stored receipt: %v", e)

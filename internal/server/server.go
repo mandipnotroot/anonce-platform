@@ -33,6 +33,7 @@ type Server struct {
 	ca, receipt                          ed25519.PrivateKey
 	receiptTrust                         protocol.ReceiptTrust
 	mu                                   sync.Mutex
+	cleanupWake                          chan struct{}
 	publicRate, sessionRate              rateWindow
 }
 
@@ -108,7 +109,7 @@ func New(ctx context.Context, c Config) (*Server, error) {
 	if e != nil {
 		return nil, e
 	}
-	s := &Server{cfg: c, master: master}
+	s := &Server{cfg: c, master: master, cleanupWake: make(chan struct{}, 1)}
 	s.member, e = pgxpool.New(ctx, c.DatabaseURL)
 	if e != nil {
 		return nil, e
