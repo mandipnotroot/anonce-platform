@@ -316,7 +316,7 @@ async function run(browser, config, size) {
     await page.goto(config.origin);
     stage = "register";
     const orgId = await page.evaluate(async (nonce) => {
-      const app = await import("/app.js");
+      const app = await import("/js/app/index.js");
       await app.register({
         email: `publication-${nonce}@benchmark.invalid`,
         password: crypto.randomUUID() + crypto.randomUUID(),
@@ -334,7 +334,7 @@ async function run(browser, config, size) {
     ];
     const draft = await page.evaluate(
       async ({ orgId, markers }) => {
-        const app = await import("/app.js");
+        const app = await import("/js/app/index.js");
         let review = await app.createReview({
           orgId,
           title: markers[0],
@@ -392,7 +392,7 @@ async function run(browser, config, size) {
         attempts++;
         const result = await page.evaluate(async (draft) => {
           try {
-            await (await import("/app.js")).publishReview(draft);
+            await (await import("/js/app/index.js")).publishReview(draft);
             return { ok: true };
           } catch (error) {
             // Never serialize browser error messages, stacks, or request details.
@@ -435,7 +435,9 @@ async function run(browser, config, size) {
     httpStatus = null;
     const state = await page.evaluate(
       async ({ reviewId, markers }) => {
-        const review = await (await import("/app.js")).getReview({ reviewId });
+        const review = await (
+          await import("/js/app/index.js")
+        ).getReview({ reviewId });
         return {
           published: review.status === "published",
           open:

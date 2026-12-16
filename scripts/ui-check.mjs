@@ -20,7 +20,7 @@ const mime = {
 };
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
-  if (pathname === "/app.js") {
+  if (pathname === "/js/app/index.js") {
     response.writeHead(200, { "content-type": "text/javascript" });
     response.end(mockModule);
     return;
@@ -74,7 +74,10 @@ export const recover=async({email})=>{setActive({account_id:"acct",email,scope:"
 export const rotateRecovery=async()=>({recoveryWords:phrase,session:active});
 export const setMockRole=role=>mockRole=role;
 export const listOrganizations=async()=>({items:[{id:"org",name:"Demo workspace",role:mockRole,status:"approved"},{id:"other",name:"Other workspace",role:mockRole,status:"approved"},{id:"respondent-org",name:"Respondent workspace",role:"respondent",status:"approved"},{id:"reviewer-org",name:"Reviewer workspace",role:"reviewer",status:"approved"},{id:"pending-org",name:"Pending workspace",role:"owner",status:"pending"},{id:"revoked-org",name:"Revoked workspace",role:"owner",status:"revoked"}]});
-export const listMembers=async({orgId})=>{memberCalls.push(orgId);if(!["owner","admin"].includes(organizationRole(orgId)))throw new Error("Forbidden");return {items:[{id:"owner",email:"owner@example.net",role:"owner",status:"approved"},{id:"admin",email:"administrator.with.a.deliberately.long.address@subdomain.example.organization.example",role:"admin",status:"approved"},{id:"reviewer",email:"reviewer@example.net",role:"reviewer",status:"approved"},{id:"respondent",email:"respondent@example.net",role:"respondent",status:"approved"},{id:"pending",email:"pending@example.net",role:"respondent",status:"pending"},{id:"revoked",email:"revoked@example.net",role:"reviewer",status:"revoked"}]};};
+let memberPages=1;
+export const setMemberPages=count=>memberPages=count;
+export const memberAfters=[];
+export const listMembers=async({orgId,after})=>{memberCalls.push(orgId);memberAfters.push(after??null);if(!["owner","admin"].includes(organizationRole(orgId)))throw new Error("Forbidden");if(after){const page=Number(String(after).replace("page-",""));return {items:[{id:"extra-"+page,email:"extra-"+page+"@example.net",role:"respondent",status:"approved"}],next:page<memberPages?"page-"+(page+1):null};}return {next:memberPages>1?"page-2":null,items:[{id:"owner",email:"owner@example.net",role:"owner",status:"approved"},{id:"admin",email:"administrator.with.a.deliberately.long.address@subdomain.example.organization.example",role:"admin",status:"approved"},{id:"reviewer",email:"reviewer@example.net",role:"reviewer",status:"approved"},{id:"respondent",email:"respondent@example.net",role:"respondent",status:"approved"},{id:"pending",email:"pending@example.net",role:"respondent",status:"pending"},{id:"revoked",email:"revoked@example.net",role:"reviewer",status:"revoked"}]};};
 export const addMember=async({email,role})=>addedMembers.push({email,role});
 let inviteToken="mock-invite-token";
 export const setInviteToken=value=>inviteToken=value;
@@ -268,7 +271,7 @@ try {
   // already have happened by the next poll; the caller then asserts it did not.
   const overviewResponsesDelivered = (waitingPage) =>
     waitingPage.waitForFunction(async () => {
-      const calls = (await import("/app.js")).overviewCalls();
+      const calls = (await import("/js/app/index.js")).overviewCalls();
       return calls.reviewFinished === 1 && calls.pendingFinished === 1;
     });
   const captures = async (name, capturePage = page) => {
@@ -644,13 +647,15 @@ try {
     location.hash = "#/orgs";
   });
   await page.getByRole("heading", { name: "Organizations" }).waitFor();
-  await page.evaluate(async () => (await import("/app.js")).holdOverview());
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).holdOverview(),
+  );
   await page.evaluate(() => {
     location.hash = "#/";
   });
   await page.getByRole("status").getByText("Loading your overview…").waitFor();
   await page.waitForFunction(async () => {
-    const calls = (await import("/app.js")).overviewCalls();
+    const calls = (await import("/js/app/index.js")).overviewCalls();
     return calls.reviewStarted === 1 && calls.pendingStarted === 1;
   });
   assert.equal(
@@ -683,7 +688,9 @@ try {
     true,
     "account password guidance is missing",
   );
-  await page.evaluate(async () => (await import("/app.js")).releaseOverview());
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).releaseOverview(),
+  );
   await overviewResponsesDelivered(page);
   assert.equal(
     await page.getByText("Delayed review", { exact: true }).count(),
@@ -691,7 +698,7 @@ try {
     "late overview response must not replace newer route",
   );
   await page.evaluate(async () =>
-    (await import("/app.js")).failPendingResponses(true),
+    (await import("/js/app/index.js")).failPendingResponses(true),
   );
   await page.evaluate(() => {
     location.hash = "#/";
@@ -702,10 +709,10 @@ try {
     .getByText("Pending responses unavailable")
     .waitFor();
   await page.evaluate(async () =>
-    (await import("/app.js")).failPendingResponses(false),
+    (await import("/js/app/index.js")).failPendingResponses(false),
   );
   await page.evaluate(async () =>
-    (await import("/app.js")).failReviewRequests(true),
+    (await import("/js/app/index.js")).failReviewRequests(true),
   );
   await page.evaluate(() => {
     location.hash = "#/orgs";
@@ -727,29 +734,33 @@ try {
     .getByText("Reviews unavailable")
     .waitFor();
   await page.evaluate(async () =>
-    (await import("/app.js")).failReviewRequests(false),
+    (await import("/js/app/index.js")).failReviewRequests(false),
   );
   await page.evaluate(() => {
     location.hash = "#/orgs";
   });
   await page.getByRole("heading", { name: "Organizations" }).waitFor();
-  await page.evaluate(async () => (await import("/app.js")).holdOverview());
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).holdOverview(),
+  );
   await page.evaluate(() => {
     location.hash = "#/";
   });
   await page.getByRole("status").getByText("Loading your overview…").waitFor();
   await page.waitForFunction(async () => {
-    const calls = (await import("/app.js")).overviewCalls();
+    const calls = (await import("/js/app/index.js")).overviewCalls();
     return calls.reviewStarted === 1 && calls.pendingStarted === 1;
   });
   await page.evaluate(async () =>
-    (await import("/app.js")).invalidateSession(),
+    (await import("/js/app/index.js")).invalidateSession(),
   );
   await page.evaluate(() => {
     location.hash = "#/account";
   });
   await page.getByRole("heading", { name: "Welcome back" }).waitFor();
-  await page.evaluate(async () => (await import("/app.js")).releaseOverview());
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).releaseOverview(),
+  );
   await overviewResponsesDelivered(page);
   assert.equal(
     await page.getByText("Delayed review", { exact: true }).count(),
@@ -900,10 +911,60 @@ try {
   await page.getByRole("button", { name: "Add member" }).click();
   await page.locator("#toast-region").getByText("Member added.").waitFor();
   assert.deepEqual(
-    await page.evaluate(async () => (await import("/app.js")).addedMembers),
+    await page.evaluate(
+      async () => (await import("/js/app/index.js")).addedMembers,
+    ),
     [{ email: "new.member@example.net", role: "admin" }],
   );
   await captures("members");
+
+  // Paged members: Load more appends the next page without losing the first,
+  // and an action that reloads the list keeps the extra pages and the
+  // member's place in the keyboard order.
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).setMemberPages(2),
+  );
+  await page.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("link", { name: "Organizations" }).click();
+  await page.getByRole("button", { name: "Load more members" }).click();
+  await page
+    .locator("#member-area")
+    .getByText("extra-2@example.net", { exact: true })
+    .waitFor();
+  assert.equal(
+    await page.locator("#load-more-members").count(),
+    0,
+    "the last page removes Load more members",
+  );
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "members-heading",
+    "focus moves to the Members heading when the button disappears",
+  );
+  assert.equal(
+    await page.locator("#member-area tbody tr").count(),
+    7,
+    "later pages append to the loaded members",
+  );
+  await page.locator('[data-approve="pending"]').click();
+  await page.locator("#toast-region").getByText("Member approved.").waitFor();
+  await page
+    .locator("#member-area")
+    .getByText("extra-2@example.net", { exact: true })
+    .waitFor();
+  assert.equal(
+    await page.locator("#member-area tbody tr").count(),
+    7,
+    "a reload keeps pages that were already loaded",
+  );
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.dataset.approve),
+    "pending",
+    "focus returns to the same member control after the list reloads",
+  );
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).setMemberPages(1),
+  );
 
   // Invite link creation: the link must be visible, focused, selected and
   // copied (when the clipboard allows it) without a second user action.
@@ -947,7 +1008,9 @@ try {
       };
     }, label);
   // A missing token is an error, never a link ending in "undefined".
-  await page.evaluate(async () => (await import("/app.js")).setInviteToken(""));
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).setInviteToken(""),
+  );
   await createInviteLink();
   await page.locator("#toast-region .toast-error").first().waitFor();
   assert.equal(
@@ -956,7 +1019,7 @@ try {
     "invite without a token must not render a link",
   );
   await page.evaluate(async () =>
-    (await import("/app.js")).setInviteToken("mock-invite-token"),
+    (await import("/js/app/index.js")).setInviteToken("mock-invite-token"),
   );
   for (const viewport of [
     { width: 1365, height: 900 },
@@ -1067,7 +1130,8 @@ try {
     );
     assert.equal(
       await page.evaluate(
-        async (id) => (await import("/app.js")).memberCalls.includes(id),
+        async (id) =>
+          (await import("/js/app/index.js")).memberCalls.includes(id),
         orgId,
       ),
       false,
@@ -1113,7 +1177,7 @@ try {
   await captures("overview");
 
   await page.evaluate(async () => {
-    (await import("/app.js")).setMockRole("admin");
+    (await import("/js/app/index.js")).setMockRole("admin");
     location.hash = "#/";
   });
   await page.getByRole("heading", { name: "Overview" }).waitFor();
@@ -1251,7 +1315,7 @@ try {
   );
   await captures("review-questions");
   await page.evaluate(async () => {
-    const api = await import("/app.js");
+    const api = await import("/js/app/index.js");
     api.setMockLimits({
       max_questions: 2,
       max_description_bytes: 65536,
@@ -1265,7 +1329,7 @@ try {
   await captures("review-setup");
   assert.equal(
     await page.evaluate(
-      async () => (await import("/app.js")).reviewCreates.length,
+      async () => (await import("/js/app/index.js")).reviewCreates.length,
     ),
     0,
     "opening the setup must not create a draft",
@@ -1373,7 +1437,9 @@ try {
         "https://example.invalid/" +
         "unbroken-content-".repeat(20),
     );
-  await page.evaluate(async () => (await import("/app.js")).failNextUpdate());
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).failNextUpdate(),
+  );
   await page.getByRole("button", { name: "Create review" }).click();
   await page.getByText(/Could not save the review setup/).waitFor();
   assert.equal(
@@ -1384,7 +1450,7 @@ try {
   await page.getByRole("button", { name: "Create review" }).click();
   await page.getByRole("heading", { name: "Draft review" }).waitFor();
   const saved = await page.evaluate(async () => {
-    const api = await import("/app.js");
+    const api = await import("/js/app/index.js");
     return { creates: api.reviewCreates, updates: api.reviewUpdates };
   });
   assert.equal(saved.creates.length, 1, "retry must not create another draft");

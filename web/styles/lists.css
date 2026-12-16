@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Lists of reviews and organizations */
+.pending-section {
+  margin-bottom: var(--space-8);
+}
+.pending-section .section-title {
+  margin-bottom: var(--space-4);
+}
+.review-list {
+  display: grid;
+  gap: var(--space-3);
+}
+.review-list > .card {
+  margin-bottom: 0;
+}
+.review-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.review-info {
+  min-width: 0;
+  flex: 1;
+}
+.review-info strong {
+  display: block;
+  font-size: var(--text-title);
+  font-weight: 620;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.review-info small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.review-info .review-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-2);
+}
+/* A trailing separator may end a line but can never start the next one. */
+.review-meta > span:not(.status-badge):not(:last-child)::after {
+  content: "·" / "";
+  margin-left: var(--space-2);
+}
+.org-list {
+  padding: var(--space-2);
+}
+.org-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+.org-row + .org-row {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.org-row:hover {
+  border-color: var(--line);
+  box-shadow: none;
+}
+.org-row.is-current .org-avatar {
+  background: var(--tint);
+}
+.org-row.is-current .org-open {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.org-avatar {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--soft);
+}
+.org-row .org-info strong {
+  font-size: var(--text-body);
+  line-height: 1.35;
+}
+.org-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-1);
+}
+.org-role,
+.member-role {
+  text-transform: capitalize;
+}
+.org-role {
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+.org-open {
+  min-width: 116px;
+  min-height: var(--target-size);
+  flex: none;
+}
+.org-list .status-positive .icon {
+  filter: var(--accent-icon-filter);
+}

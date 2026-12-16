@@ -55,8 +55,8 @@ Format only the files you change. For example:
 ```sh
 make fmt
 make fmt-check
-npm run format -- web/app.js docs/protocol.md
-npm run format:check -- web/app.js docs/protocol.md
+npm run format -- web/js/app/index.js docs/protocol.md
+npm run format:check -- web/js/app/index.js docs/protocol.md
 ```
 
 - Go targets cover tracked Go files; avoid committing unrelated changes if the baseline becomes unformatted.

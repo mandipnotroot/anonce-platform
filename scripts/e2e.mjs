@@ -88,19 +88,19 @@ try {
   await page.locator("#continue").click();
   await page.evaluate(async () => {
     await (
-      await import("/app.js")
+      await import("/js/app/index.js")
     ).createOrganization({ name: "E2E encrypted workspace" });
   });
   await page.reload();
   assert.equal(
     await page.evaluate(async () =>
-      Boolean(await (await import("/app.js")).getSession()),
+      Boolean(await (await import("/js/app/index.js")).getSession()),
     ),
     true,
     "device cache survives reload",
   );
   await page.evaluate(async () => {
-    const app = await import("/app.js");
+    const app = await import("/js/app/index.js");
     const orgs = await app.listOrganizations();
     if (!orgs.items.length) throw Error("Organization missing");
     await app.logout();
@@ -108,7 +108,7 @@ try {
   await page.reload();
   await page.evaluate(
     async ({ email, password }) => {
-      const app = await import("/app.js");
+      const app = await import("/js/app/index.js");
       await app.login({ email, password });
       await app.changePassword({
         currentPassword: password,
@@ -122,20 +122,20 @@ try {
   await reviewer.evaluate(
     async ({ email, password }) => {
       await (
-        await import("/app.js")
+        await import("/js/app/index.js")
       ).login({ email, password: password + "-rotated" });
     },
     { email, password },
   );
   const orgId = await reviewer.evaluate(async () => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     return (await a.listOrganizations()).items[0].id;
   });
   const token = await reviewer.evaluate(
     async (orgId) =>
       (
         await (
-          await import("/app.js")
+          await import("/js/app/index.js")
         ).createInvite({
           orgId,
           role: "respondent",
@@ -152,7 +152,7 @@ try {
   const respondentEmail = email.replace("@", "-respondent@");
   const words = await respondent.evaluate(
     async ({ email, password, token }) => {
-      const a = await import("/app.js");
+      const a = await import("/js/app/index.js");
       const r = await a.register({ email, password });
       await a.acceptInvite({ token });
       return r.recoveryWords;
@@ -160,13 +160,13 @@ try {
     { email: respondentEmail, password, token },
   );
   await reviewer.evaluate(async (orgId) => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     for (const m of (await a.listMembers({ orgId })).items)
       if (m.status === "pending" || m.state === "pending")
         await a.approveMember({ orgId, memberId: m.id });
   }, orgId);
   const reviewId = await reviewer.evaluate(async (orgId) => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     let r = await a.createReview({
       orgId,
       title: "E2E anonymous feedback",
@@ -207,7 +207,7 @@ try {
     await draftPage.goto(origin);
     await draftPage.evaluate(
       async ({ email, password, reviewId }) => {
-        const a = await import("/app.js");
+        const a = await import("/js/app/index.js");
         await a.login({ email, password });
         const r = await a.getReview({ reviewId });
         if (
@@ -335,7 +335,7 @@ try {
   );
   await reviewer.evaluate(
     async ({ reviewId, invitation }) => {
-      const a = await import("/app.js");
+      const a = await import("/js/app/index.js");
       const r = await a.getReview({ reviewId });
       if (
         r.contentState !== "open" ||
@@ -363,7 +363,7 @@ try {
   );
   await respondent.evaluate(
     async ({ reviewId, orgId }) => {
-      const a = await import("/app.js");
+      const a = await import("/js/app/index.js");
       const r = (await a.listReviews({ orgId })).items.find(
         (r) => r.id === reviewId,
       );
@@ -394,7 +394,7 @@ try {
   );
   // Preserve ordinary response navigation through sign-in.
   await respondent.evaluate(async () => {
-    await (await import("/app.js")).logout();
+    await (await import("/js/app/index.js")).logout();
   });
   await respondent.goto(invitation);
   await respondent.getByLabel("Email address").fill(respondentEmail);
@@ -443,11 +443,11 @@ try {
       false,
   );
   await respondent.waitForFunction(async () => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     return (await a.listPendingResponses()).items.length > 0;
   });
   const recoveredReceipt = await respondent.evaluate(async () => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     const p = (await a.listPendingResponses()).items[0];
     return a.submitResponse({ pendingId: p.pendingId });
   });
@@ -456,7 +456,7 @@ try {
   assert.equal(sent.length, 2);
   assert.equal(sent[0], sent[1]);
   await reviewer.evaluate(async (reviewId) => {
-    const a = await import("/app.js");
+    const a = await import("/js/app/index.js");
     const result = await a.listResponses({ reviewId });
     if (result.items[0].answers[0].value !== "Private browser response")
       throw Error("Plaintext mismatch");
@@ -471,7 +471,7 @@ try {
   observe(recoveryPage);
   await recoveryPage.evaluate(
     async ({ email, words, newPassword }) => {
-      const a = await import("/app.js");
+      const a = await import("/js/app/index.js");
       const r = await a.recover({ email, words: words.join(" "), newPassword });
       if (r.recoveryWords.length !== 12)
         throw Error("Fresh recovery phrase missing");
@@ -481,7 +481,7 @@ try {
   // Reviewer recovery must also preserve decryption of the old recipient key.
   await recoveryPage.evaluate(
     async ({ email, words, newPassword, reviewId }) => {
-      const a = await import("/app.js");
+      const a = await import("/js/app/index.js");
       await a.logout();
       await a.recover({ email, words: words.join(" "), newPassword });
       if (!(await a.listResponses({ reviewId })).items.length)
@@ -497,7 +497,8 @@ try {
   assert.equal(
     await recoveryPage.evaluate(
       async (reviewId) =>
-        (await (await import("/app.js")).getReview({ reviewId })).title,
+        (await (await import("/js/app/index.js")).getReview({ reviewId }))
+          .title,
       reviewId,
     ),
     "E2E anonymous feedback",

@@ -7,7 +7,17 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const webURL = new URL("../web/", import.meta.url);
-const css = await readFile(new URL("styles.css", webURL), "utf8");
+const indexHTML = await readFile(new URL("index.html", webURL), "utf8");
+// The page links its stylesheets separately; their order is the cascade.
+const stylesheets = [
+  ...indexHTML.matchAll(/<link\s+rel="stylesheet"\s+href="\.\/([^"]+)"/g),
+].map((match) => match[1]);
+assert.ok(stylesheets.length > 0, "index.html links its stylesheets");
+const css = (
+  await Promise.all(
+    stylesheets.map((file) => readFile(new URL(file, webURL), "utf8")),
+  )
+).join("\n");
 const font = await readFile(new URL("assets/geist-variable.woff2", webURL));
 const brandLight = (
   await readFile(new URL("assets/branding/anonce-logo-on-light.svg", webURL))
@@ -27,14 +37,14 @@ const icons = new Map(
     ),
   ),
 );
-const ui = await readFile(new URL("ui.js", webURL), "utf8");
+const ui = await readFile(new URL("js/ui/components/frame.js", webURL), "utf8");
 const frameStart = ui.indexOf("function frame(body, title) {");
 const assignmentStart = ui.indexOf("root.innerHTML = ", frameStart);
 const assignmentEnd =
   ui.indexOf(";\n  renderButtonIcons();", assignmentStart) + 1;
 assert.ok(
   frameStart >= 0 && assignmentStart >= 0 && assignmentEnd > assignmentStart,
-  "frame markup found in ui.js",
+  "frame markup found in js/ui/components/frame.js",
 );
 const markupAssignment = ui.slice(assignmentStart, assignmentEnd);
 const widths = [320, 375, 390, 640, 768, 1280, 1365];
@@ -51,7 +61,14 @@ function prepareMarkup({ html, css, brandLight, brandDark }) {
       removeScripts(template.content);
   }
   removeScripts(parsed);
+  // One inline style stands in for every linked stylesheet.
+  let inlined = false;
   for (const link of parsed.querySelectorAll('link[rel~="stylesheet"]')) {
+    if (inlined) {
+      link.remove();
+      continue;
+    }
+    inlined = true;
     const style = parsed.createElement("style");
     style.textContent = css;
     link.replaceWith(style);
@@ -69,7 +86,7 @@ try {
   const page = await browser.newPage({ colorScheme: "light" });
   await mkdir(artifactDir, { recursive: true });
   await page.setViewportSize({ width: 320, height: 900 });
-  const initialHTML = await readFile(new URL("index.html", webURL), "utf8");
+  const initialHTML = indexHTML;
   const prepare = (html) =>
     page.evaluate(prepareMarkup, { html, css, brandLight, brandDark });
   for (const scripts of [
@@ -81,7 +98,7 @@ try {
     '<script src="/must-not-load.js">',
   ]) {
     const prepared = await prepare(
-      `<link rel="stylesheet" href="./styles.css"><img src="./assets/branding/anonce-logo-on-light.svg"><p id="fixture">Kept</p>${scripts}`,
+      `<link rel="stylesheet" href="./styles/tokens.css"><img src="./assets/branding/anonce-logo-on-light.svg"><p id="fixture">Kept</p>${scripts}`,
     );
     await page.setContent(prepared);
     assert.equal(await page.locator("script").count(), 0);

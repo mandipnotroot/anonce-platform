@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+@media (forced-colors: active) {
+  .button,
+  .nav a,
+  .card,
+  .form-card,
+  .question,
+  .review-row {
+    border: 1px solid CanvasText;
+  }
+  .nav a.active {
+    outline: 1px solid Highlight;
+  }
+}

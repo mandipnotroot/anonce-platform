@@ -2,10 +2,14 @@
 import { build } from "esbuild";
 
 // Bundle dependency-bearing modules locally; application/UI modules stay vanilla.
-for (const module of ["crypto", "storage"])
+const entries = {
+  crypto: "web/js/crypto/index.js",
+  storage: "web/js/lib/storage.js",
+};
+for (const [name, entry] of Object.entries(entries))
   await build({
-    entryPoints: [`web/${module}.js`],
-    outfile: `web/${module}.bundle.js`,
+    entryPoints: [entry],
+    outfile: `web/dist/${name}.bundle.js`,
     bundle: true,
     format: "esm",
     platform: "browser",

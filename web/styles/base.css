@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Base elements and application shell */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background:
+    radial-gradient(
+        ellipse at 50% -18rem,
+        color-mix(in srgb, var(--blue) 7%, transparent),
+        transparent 42rem
+      )
+      no-repeat,
+    var(--paper);
+  color: var(--ink);
+  min-width: 320px;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  color: inherit;
+}
+/* The attribute must win over component display values such as flex. */
+[hidden] {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+.app {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+}
+.shell {
+  display: flex;
+  width: min(100%, var(--page-max));
+  flex: 1;
+  flex-direction: column;
+  margin: 0 auto;
+  padding-inline: var(--page-gutter);
+}
+.boot {
+  width: min(100%, 240px);
+  margin: 20vh auto 0;
+}
+.boot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  vertical-align: middle;
+  filter: var(--icon-filter);
+}
+/* A failed icon keeps its space so neighboring text does not shift. */
+.icon-failed {
+  visibility: hidden;
+}

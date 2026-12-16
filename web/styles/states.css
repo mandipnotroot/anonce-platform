@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Empty, loading, and error states */
+.empty {
+  color: var(--muted);
+}
+.empty > strong {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-title);
+}
+.empty:has(> strong) {
+  padding-block: var(--space-10);
+  text-align: center;
+}
+.empty > p {
+  max-width: 46ch;
+  margin: 0 auto;
+}
+.empty-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto var(--space-4);
+  place-items: center;
+  border-radius: var(--radius-card);
+  background: var(--tint);
+}
+.empty-icon .icon {
+  width: 22px;
+  height: 22px;
+}
+.empty-action {
+  margin-top: var(--space-5);
+}
+.loading-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 88px;
+  margin-top: var(--space-6);
+  color: var(--muted);
+}
+.loading-indicator {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 2px solid var(--line);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-indicator {
+    animation: loading-spin 800ms linear infinite;
+  }
+}
+@keyframes loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

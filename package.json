@@ -10,11 +10,11 @@
   "scripts": {
     "format": "prettier --write",
     "format:check": "prettier --check",
-    "test": "node --test web/*.test.js scripts/encoded-payloads.test.mjs",
+    "test": "npm run build && node --test \"tests/web/**/*.test.js\" scripts/encoded-payloads.test.mjs",
     "test:e2e": "node scripts/e2e.mjs",
     "test:interop": "node scripts/crypto-interop.mjs",
     "build": "node scripts/build.mjs",
-    "test:crypto": "node --test web/crypto.test.js",
+    "test:crypto": "node --test \"tests/web/crypto/*.test.js\"",
     "test:storage": "npm run build && node scripts/storage-check.mjs"
   },
   "dependencies": {

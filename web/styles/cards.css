@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Cards and surfaces */
+.card,
+.form-card,
+.question {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
+}
+.card {
+  padding: var(--space-6);
+  margin-bottom: var(--space-4);
+}
+.form-card {
+  padding: var(--space-6);
+}
+/* A nested .question sits one spacing step below the .form-card padding that
+   contains it at every breakpoint: --space-6/--space-5 on desktop, and
+   --space-5/--space-4 once .card and .form-card step down on narrow screens. */
+.question {
+  padding: var(--space-5);
+  margin: 0 0 var(--space-4);
+}
+.review-row:hover {
+  border-color: var(--blue);
+  box-shadow: var(--shadow);
+}

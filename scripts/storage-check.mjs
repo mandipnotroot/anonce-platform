@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 
 // Disposable origin and browser context: never touches an operator's database.
 const bundle = await readFile(
-  new URL("../web/storage.bundle.js", import.meta.url),
+  new URL("../web/dist/storage.bundle.js", import.meta.url),
 );
 const server = createServer((req, res) => {
   res.setHeader(

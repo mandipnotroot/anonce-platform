@@ -20,7 +20,7 @@ import {
   encodeContext as E,
   utf8,
   u64be,
-} from "../web/crypto.js";
+} from "../web/js/crypto/index.js";
 
 // CIRCL distributes the published RFC 9474 vectors with its pinned module.
 // Read that independently maintained fixture rather than generating an oracle.

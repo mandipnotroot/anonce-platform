@@ -7,12 +7,7 @@ node_modules/
 /THIRD_PARTY_NOTICES.md
 
 # Generated browser bundles and esbuild legal notices.
-/web/crypto.bundle.js
-/web/crypto.bundle.js.map
-/web/crypto.bundle.js.LEGAL.txt
-/web/storage.bundle.js
-/web/storage.bundle.js.map
-/web/storage.bundle.js.LEGAL.txt
+/web/dist/
 
 # Supplied logo artwork: preserve original SVG bytes and embedded metadata.
 /web/assets/branding/*.svg

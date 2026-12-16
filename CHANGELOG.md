@@ -9,11 +9,18 @@
 
 ### Added
 
+- Cursor pagination (100 per page, `after`/`next`) for the organization member
+  list, and a "Load more members" control in the interface.
 - Code of conduct, issue forms, and a pull request template covering Conventional
   Commits, verification evidence, and synthetic-data-only reporting.
 
 ### Changed
 
+- Split the browser source into `web/js/{app,crypto,lib,ui}` and `web/styles`,
+  with generated bundles in `web/dist` and browser tests in `tests/web`, so test
+  files are no longer part of the served web directory. The application facade
+  moved from `/app.js` to `/js/app/index.js` (still an internal contract).
+  `npm test` now builds the bundles first.
 - State in the unsupported-schema errors that database upgrades are unsupported
   and the database must be recreated.
 - Align the Dockerfile, CI, and Compose toolchain and base images: Go 1.27.5,
@@ -107,6 +114,28 @@
   ones.
 - Report a failed organization load on the Organizations page instead of
   showing an empty list.
+- Retrying an organization, invite, or member change after a lost reply no
+  longer repeats it.
+- The replacement recovery phrase is always shown, even after leaving the account
+  page, and a password change that completes after navigation no longer reports
+  a false failure or redirects.
+- "Check status" no longer replaces another page, and keyboard focus is kept
+  after member actions, same-page re-renders, and "Load more responses".
+- Resumable publication progress survives an expired session or a permission
+  rejection.
+- Opening a review during a network or server error reports that error instead
+  of showing the review as locked.
+- Signing out succeeds when the session has already ended.
+- A failed account recovery no longer leaves the browser signed in.
+- Database read errors no longer return partial lists of memberships, members,
+  vault objects, or submissions.
+
+### Security
+
+- Expired authentication challenges are pruned.
+- Sign-in and recovery parameter lookups omit credentials.
+- Additional in-memory key material is cleared after use. JavaScript cannot
+  guarantee erasure.
 
 ## [0.1.0] - 2026-12-13
 

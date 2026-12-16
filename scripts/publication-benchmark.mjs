@@ -2,7 +2,7 @@
 // Opt-in, synthetic data only: node scripts/publication-benchmark.mjs --run
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import * as c from "../web/crypto.js";
+import * as c from "../web/js/crypto/index.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   X509CertificateGenerator,
@@ -128,7 +128,7 @@ async function fixture() {
 console.log(
   JSON.stringify({
     scope:
-      "Actual browser-compatible web/crypto.js verifyContentRecipient + sealReviewContentKey primitive pipeline in Node; NOT app-path timing, live browser or end-to-end. Pipeline concurrently verifies then seals each recipient (eight tasks); app instead verifies sequentially before sealing in chunks of eight. Unique valid CA-signed recipient certificate, membership key, account, encryption key and signed binding per recipient. Synthetic descriptor bytes are context only, not a signed publication descriptor. No network requests.",
+      "Actual browser-compatible web/js/crypto verifyContentRecipient + sealReviewContentKey primitive pipeline in Node; NOT app-path timing, live browser or end-to-end. Pipeline concurrently verifies then seals each recipient (eight tasks); app instead verifies sequentially before sealing in chunks of eight. Unique valid CA-signed recipient certificate, membership key, account, encryption key and signed binding per recipient. Synthetic descriptor bytes are context only, not a signed publication descriptor. No network requests.",
     node: process.version,
     batchSize,
     concurrency,

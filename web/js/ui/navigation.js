@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Leaf module: views import go() and load() from here, and main.js registers
+// the router's load function, so views never import the router.
+import { protectRecoveryPhrase } from "./components/recovery-phrase.js";
+import { state } from "./state.js";
+
+let loader = () => {};
+export const registerLoader = (fn) => {
+  loader = fn;
+};
+export const load = () => loader();
+
+export const routeHash = () => location.hash.replace(/^#/, "");
+export const path = () =>
+  routeHash().replace(/^\/?/, "").split(/[?]/, 1)[0].split("/").filter(Boolean);
+export const hasUnsupportedResponseRoute = (route, hash) =>
+  route[0] === "respond" && (hash.includes("?") || route.length !== 2);
+export function authHref(mode) {
+  return state.returnRoute
+    ? `#/${mode}?next=${encodeURIComponent(state.returnRoute)}`
+    : `#/${mode}`;
+}
+export const go = (p) => {
+  const next = "/" + String(p).replace(/^\/+/, "");
+  if (location.hash === `#${next}`) {
+    load();
+    return;
+  }
+  location.hash = next;
+};
+export const isCurrentLoad = ({
+  requestId,
+  requestedHash,
+  currentRequestId,
+  currentHash,
+  requestedOrgId,
+  currentOrgId,
+}) =>
+  requestId === currentRequestId &&
+  requestedHash === currentHash &&
+  (requestedOrgId === undefined || requestedOrgId === currentOrgId);
+export const isCurrentLoadState = (requestId, requestedHash) =>
+  isCurrentLoad({
+    requestId,
+    requestedHash,
+    currentRequestId: state.loadGeneration,
+    currentHash: routeHash(),
+  });
+// Leaving a page that shows an unsaved recovery phrase needs confirmation;
+// a cancelled change restores the previous address.
+export function onHashChange() {
+  if (state.phrase && !protectRecoveryPhrase()) {
+    history.replaceState(null, "", state.acknowledgedPhraseHash);
+    return;
+  }
+  state.acknowledgedPhraseHash = location.hash;
+  load();
+}

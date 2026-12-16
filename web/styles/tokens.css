@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Type and theme tokens */
+@font-face {
+  font-family: Geist;
+  src: url("../assets/geist-variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  min-height: 100%;
+  color-scheme: light dark;
+  --paper: #f4f7f9;
+  --surface: #fff;
+  --ink: #1d2730;
+  --muted: #52616d;
+  --line: #dbe3e8;
+  --control-line: #7f8f9b;
+  --tint: #e6f1f0;
+  --blue: #075e63;
+  --blue-hover: #064b50;
+  --button-secondary: #fff;
+  --button-ink: #fff;
+  --button-icon-filter: brightness(0) invert(1);
+  --secondary-icon-filter: brightness(0) saturate(100%) invert(19%) sepia(10%)
+    saturate(1120%) hue-rotate(160deg) brightness(94%);
+  --danger: #a13030;
+  --soft: #f2f5f7;
+  --shadow: 0 1px 2px #172a3a0a, 0 6px 20px #172a3a0a;
+  --shadow-raised: 0 8px 32px #172a3a26;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --text-xs: 12px;
+  --text-small: 13px;
+  --text-label: 14px;
+  --text-body: 15px;
+  --text-title: 16px;
+  --text-section: 18px;
+  --text-heading: 22px;
+  /* Minimum size of a touch or pointer target; larger on narrow screens. */
+  --target-size: 44px;
+  /* Page columns: the header bar spans the window, its content matches .shell. */
+  --page-max: 1248px;
+  --page-gutter: var(--space-10);
+  --layer-header: 30;
+  --layer-nav: 50;
+  --layer-toast: 100;
+  --layer-skip-link: 120;
+  --status-positive-ink: #145b3c;
+  --status-positive-bg: #e7f5ed;
+  --status-positive-line: #527b61;
+  --status-warning-ink: #684006;
+  --status-warning-bg: #fff4d8;
+  --status-warning-line: #a67d2e;
+  --status-danger-ink: #842525;
+  --status-danger-bg: #fce9e7;
+  --status-danger-line: #b56b64;
+  --status-closed-ink: #56327f;
+  --status-closed-bg: #f0e8fb;
+  --status-closed-line: #8a67aa;
+  --status-neutral-line: #71808b;
+  --danger-icon-filter: brightness(0) saturate(100%) invert(23%) sepia(49%)
+    saturate(2200%) hue-rotate(338deg) brightness(88%);
+  --icon-filter: var(--accent-icon-filter);
+  --accent-icon-filter: brightness(0) saturate(100%) invert(29%) sepia(24%)
+    saturate(1060%) hue-rotate(132deg) brightness(91%);
+  font-family: Geist, system-ui, sans-serif;
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141318;
+    --surface: #1d1b22;
+    --ink: #edf2f5;
+    --muted: #bdc8d0;
+    --line: #38353e;
+    --control-line: #767380;
+    --tint: #17322f;
+    --blue: #2dd4bf;
+    --blue-hover: #5eead4;
+    --button-ink: #102321;
+    --button-icon-filter: brightness(0) saturate(100%) invert(10%) sepia(28%)
+      saturate(855%) hue-rotate(128deg) brightness(95%);
+    --secondary-icon-filter: brightness(0) saturate(100%) invert(87%) sepia(13%)
+      saturate(184%) hue-rotate(153deg) brightness(98%);
+    --button-secondary: #29262e;
+    --danger: #ffb3ac;
+    --soft: #242129;
+    --shadow: 0 1px 2px #0003, 0 6px 20px #0002;
+    --status-positive-ink: #a8e5bf;
+    --status-positive-bg: #19382b;
+    --status-positive-line: #548767;
+    --status-warning-ink: #f4d28a;
+    --status-warning-bg: #3b301a;
+    --status-warning-line: #a08445;
+    --status-danger-ink: #ffb3ac;
+    --status-danger-bg: #402321;
+    --status-danger-line: #a86963;
+    --status-closed-ink: #e4c8ff;
+    --status-closed-bg: #38294d;
+    --status-closed-line: #9a7bbb;
+    --status-neutral-line: #697780;
+    --danger-icon-filter: brightness(0) saturate(100%) invert(80%) sepia(19%)
+      saturate(1300%) hue-rotate(309deg) brightness(105%);
+    --icon-filter: var(--accent-icon-filter);
+    --accent-icon-filter: brightness(0) saturate(100%) invert(76%) sepia(72%)
+      saturate(438%) hue-rotate(117deg) brightness(99%);
+  }
+  ::selection {
+    background: var(--blue);
+    color: var(--button-ink);
+  }
+}

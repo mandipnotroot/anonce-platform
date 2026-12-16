@@ -261,5 +261,5 @@ Use established libraries, not homegrown primitives.
 
 ## Browser implementation references
 
-- [Browser cryptography](../web/crypto.js)
-- [Interoperability vectors and tests](../web/crypto.test.js)
+- [Browser cryptography](../web/js/crypto/index.js)
+- [Interoperability vectors and tests](../tests/web/crypto)

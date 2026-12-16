@@ -70,25 +70,36 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 
 ## Browser code organization
 
-| Module               | Responsibility                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `web/ui.js`          | Rendering, navigation, and user interaction; calls the application facade.                              |
-| `web/app.js`         | Public application facade, unlocked session ownership, and coordination of vault and domain operations. |
-| `web/publication.js` | Publication preparation, verified recipient paging, and resumable envelope upload/finalization.         |
-| `web/strict-json.js` | Bounded vault JSON parsing with duplicate-key rejection.                                                |
-| `web/api.js`         | HTTP transport, wire encoding, CSRF handling, and safe user-facing errors.                              |
-| `web/storage.js`     | IndexedDB transactions and encrypted record/device-cache persistence.                                   |
-| `web/crypto.js`      | Versioned cryptographic operations and validation using locally bundled libraries.                      |
+| Module                                                 | Responsibility                                                                                                                                      |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web/js/main.js`, `web/js/ui/`                         | Entry point, router, state, permissions, components, and views: rendering, navigation, and user interaction; calls the application facade.          |
+| `web/styles/`                                          | Stylesheets by concern (tokens, base, layout, components, states, focus, responsive, forced colors).                                                |
+| `web/js/app/index.js`                                  | Public application facade; its exports are the UI-facing contract.                                                                                  |
+| `web/js/app/session.js`                                | Shared session state, generation-based cancellation, and server configuration.                                                                      |
+| `web/js/app/auth.js`, `credentials.js`                 | Registration, sign-in, session restoration, sign-out; password change, recovery rotation, and account recovery.                                     |
+| `web/js/app/vault.js`, `device-cache.js`               | Vault unlocking, review keys, credential wrappers; device-bound encrypted session cache.                                                            |
+| `web/js/app/member-request.js`                         | Challenge-signed member requests and idempotent mutations.                                                                                          |
+| `web/js/app/organizations.js`                          | Organizations, members, invites, and membership certificates.                                                                                       |
+| `web/js/app/reviews.js`, `review-view.js`              | Review lifecycle; review views and member content-key opening.                                                                                      |
+| `web/js/app/descriptors.js`                            | Public descriptor fetch and verification; envelope receipt verification.                                                                            |
+| `web/js/app/publication.js`                            | Publication preparation, verified recipient paging, and resumable envelope upload/finalization.                                                     |
+| `web/js/app/pending.js`, `responses.js`, `receipts.js` | Pending response records and issuance; response preparation, listing, export; submission and receipts.                                              |
+| `web/js/lib/strict-json.js`                            | Bounded vault JSON parsing with duplicate-key rejection.                                                                                            |
+| `web/js/lib/api.js`                                    | HTTP transport, wire encoding, CSRF handling, and safe user-facing errors.                                                                          |
+| `web/js/lib/storage.js`                                | IndexedDB transactions and encrypted record/device-cache persistence.                                                                               |
+| `web/js/crypto/`                                       | Versioned cryptographic operations and validation (`index.js` facade over encoding, config, kdf, keys, vault, descriptor, response, authorization). |
+| `web/dist/`                                            | Generated, git-ignored crypto and storage bundles.                                                                                                  |
+| `tests/web/`                                           | Browser tests by area (`app`, `crypto`, `lib`, `ui`) with shared helpers; not served.                                                               |
 
 - Application and UI modules are served as native ES modules. Crypto and storage
-  dependencies are bundled by `scripts/build.mjs`; edit their source, not bundles.
-- Keep session ownership out of domain helpers. Pass explicit operations to
-  extracted orchestration rather than importing mutable state from the facade.
-- The publication lifecycle receives session accessors and signing, key lookup,
-  and persistence operations from the facade. It captures ownership per operation,
-  not when the module is initialized.
-- Public function exports in `web/app.js` are the UI-facing contract; internal
-  module extraction must preserve their arguments, results, and error behavior.
+  dependencies are bundled into `web/dist/` by `scripts/build.mjs`; edit their
+  source, not bundles.
+- Session state lives in one shared `store` object in `web/js/app/session.js`;
+  each operation captures its owner and generation and re-checks them after every
+  asynchronous step.
+- Public function exports in `web/js/app/index.js` are the UI-facing contract;
+  internal module extraction must preserve their arguments, results, and error
+  behavior.
 
 ## State and transactions
 

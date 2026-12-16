@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import * as api from "../../app/index.js";
+import { emptyCard, errorCard } from "../components/cards.js";
+import { frame, head } from "../components/frame.js";
+import { bind, formError } from "../components/forms.js";
+import { button, renderButtonIcons } from "../components/icons.js";
+import { receiptHTML } from "../components/receipt.js";
+import { toast } from "../components/toast.js";
+import { esc, say } from "../format.js";
+
+const REQUIRED_MARK =
+  '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>';
+
+function answerControls(q, i) {
+  if (q.type === "text")
+    return `<textarea id="answer-${i}" name="q-${i}" aria-label="${esc(q.text)}" ${q.required ? "required" : ""} maxlength="5000"></textarea>`;
+  const inputType = q.type === "multiple" ? "checkbox" : "radio";
+  const options = (q.options || [])
+    .map(
+      (o, j) =>
+        `<label class="answer-option"><input name="q-${i}" type="${inputType}" value="${esc(o)}" ${q.required && q.type === "single" && j === 0 ? "required" : ""}${q.required && q.type === "multiple" ? ` aria-describedby="q-error-${i}"` : ""}> ${esc(o)}</label>`,
+    )
+    .join("");
+  return (
+    options +
+    (q.required && q.type === "multiple"
+      ? `<p class="form-error" id="q-error-${i}" role="alert"></p>`
+      : "")
+  );
+}
+function respondMarkup(r, questions) {
+  return `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert">Your response is submitted without account credentials. You can respond only while the review is open and within its response limit.</div>${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError()}<div class="form-actions"><button class="button" type="submit" data-busy="Sending…">Send response</button><p class="footnote">Anonce cannot prevent network or timing correlation. Avoid identifying details in answers.</p></div></form><div id="receipt"></div></section>`;
+}
+// A required "choose multiple" group has no native required rule, so its
+// validity is reported by hand.
+function bindGroupValidation(questions) {
+  const reportGroupValidity = (name) => {
+    const group = [
+      ...document.querySelectorAll(`#respond input[name="${name}"]`),
+    ];
+    const valid = group.some((x) => x.checked);
+    group[0]?.setCustomValidity(valid ? "" : "Choose at least one answer.");
+    group.forEach((x) => x.setAttribute("aria-invalid", String(!valid)));
+    const message = document.querySelector(
+      `#q-error-${name.replace("q-", "")}`,
+    );
+    if (message)
+      message.textContent = valid ? "" : "Choose at least one answer.";
+  };
+  document
+    .querySelectorAll("#respond input[type=checkbox]")
+    .forEach((input) =>
+      input.addEventListener("change", () => reportGroupValidity(input.name)),
+    );
+  document.querySelector("#respond").addEventListener("submit", (e) => {
+    for (const q of questions) {
+      if (q.required && q.type === "multiple")
+        reportGroupValidity(`q-${questions.indexOf(q)}`);
+    }
+    if (!e.currentTarget.reportValidity()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  });
+}
+function showReceipt(box, receipt) {
+  document.querySelector("#respond").hidden = true;
+  box.innerHTML = receiptHTML(receipt);
+  renderButtonIcons(box);
+  document.querySelector("#receipt-heading")?.focus();
+}
+// The response is still being processed: offer a status check.
+function showPending(box, pendingId, isCurrent) {
+  box.innerHTML = `<div class="alert pending-alert"><p>Your response is still processing. You can return to this signed-in browser later and check its status.</p><p><button type="button" class="button secondary" id="retry">Check status</button> <span id="pending-state" role="status"></span></p></div>`;
+  renderButtonIcons(box);
+  document.querySelector("#respond").hidden = true;
+  document.querySelector("#retry").onclick = async () => {
+    const btn = document.querySelector("#retry"),
+      status = document.querySelector("#pending-state");
+    btn.disabled = true;
+    try {
+      let x = await api.lookupReceipt({ pendingId });
+      if (!isCurrent()) return;
+      if (x.status !== "accepted") x = await api.submitResponse({ pendingId });
+      if (!isCurrent()) return;
+      if (x.status === "accepted") {
+        box.innerHTML = receiptHTML(x.receipt);
+        renderButtonIcons(box);
+        document.querySelector("#receipt-heading")?.focus();
+      } else
+        status.textContent = "Still processing. You can check again shortly.";
+    } catch (e) {
+      if (isCurrent()) toast(say(e));
+    } finally {
+      if (isCurrent() && document.querySelector("#retry"))
+        document.querySelector("#retry").disabled = false;
+    }
+  };
+}
+function bindResponseSubmit(id, questions, isCurrent) {
+  bind("#respond", async (fd) => {
+    const answers = questions.map((q, i) => ({
+      questionId: q.id,
+      index: i,
+      value: q.type === "multiple" ? fd.getAll(`q-${i}`) : fd.get(`q-${i}`),
+    }));
+    let p, result;
+    try {
+      p = await api.prepareResponse({
+        reviewId: id,
+        answers,
+      });
+      if (!isCurrent()) return;
+      result = await api.submitResponse({ pendingId: p.pendingId });
+      if (!isCurrent()) return;
+    } catch (e) {
+      if (isCurrent()) toast(say(e));
+      return;
+    }
+    const box = document.querySelector("#receipt");
+    if (result.status === "pending")
+      showPending(box, result.pendingId || p.pendingId, isCurrent);
+    else showReceipt(box, result.receipt);
+  });
+}
+export async function renderRespond(id, isCurrent) {
+  let r;
+  try {
+    r = await api.getReview({ reviewId: id });
+  } catch (e) {
+    if (!isCurrent()) return;
+    frame(
+      `${head("Respond", "")}${errorCard("This review is unavailable", "We couldn’t load this review. Try again shortly.")}`,
+      "Respond",
+    );
+    toast(say(e));
+    return;
+  }
+  if (!isCurrent()) return;
+  if (r.contentState === "locked" || !Array.isArray(r.questions)) {
+    frame(
+      `${head("Respond", "")}${emptyCard(
+        "This review could not be opened",
+        "Its content is locked or could not be verified for your membership.",
+        button("Back to overview", ""),
+        "triangle-alert",
+      )}`,
+      "Respond",
+    );
+    return;
+  }
+  const questions = r.questions || [];
+  frame(respondMarkup(r, questions), "Respond");
+  bindGroupValidation(questions);
+  bindResponseSubmit(id, questions, isCurrent);
+}
