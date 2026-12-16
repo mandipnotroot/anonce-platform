@@ -25,7 +25,7 @@ func consumeChallenge(r *http.Request, tx pgx.Tx, x *verified) error {
 			return problem{401, "session_revoked"}
 		}
 	}
-	tag, e := tx.Exec(r.Context(), "UPDATE member.challenges SET used=true WHERE id=$1 AND NOT used AND expires>=extract(epoch FROM clock_timestamp())::bigint", x.Proof.Challenge)
+	tag, e := tx.Exec(r.Context(), "DELETE FROM member.challenges WHERE id=$1 AND NOT used AND expires>=extract(epoch FROM clock_timestamp())::bigint", x.Proof.Challenge)
 	if e != nil {
 		return e
 	}

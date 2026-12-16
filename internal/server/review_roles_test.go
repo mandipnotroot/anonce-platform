@@ -43,7 +43,7 @@ func TestIntegrationReviewCreationRoles(t *testing.T) {
 			env := signed(t, s, h, u, "review-create", p, false)
 			result(t, request(h, "POST", path, env, u), tc.status)
 			if tc.status == 201 {
-				result(t, request(h, "POST", path, env, u), 200)
+				replayCached(t, s, h, u, "review-create", p, false, "POST", path, env, 200)
 				return
 			}
 			var clean bool

@@ -66,6 +66,17 @@ func signed(t *testing.T, s *Server, h http.Handler, u *testUser, action string,
 	pfs := proof{Challenge: c["challenge_id"].(string), Password: protocol.B64(ed25519.Sign(u.pw, msg)), Recovery: protocol.B64(ed25519.Sign(u.re, msg)), Membership: protocol.B64(ed25519.Sign(u.member, msg))}
 	return envelope{protocol.B64(b), pfs}
 }
+
+// replayCached asserts that the identical envelope is rejected after its challenge was
+// consumed and that a fresh challenge for the same payload returns the cached result.
+func replayCached(t *testing.T, s *Server, h http.Handler, u *testUser, action string, p any, pre bool, method, path string, env envelope, status int) map[string]any {
+	t.Helper()
+	got := result(t, request(h, method, path, env, u), 403)
+	if got["error"].(map[string]any)["code"] != "invalid_challenge" {
+		t.Fatalf("consumed envelope not rejected: %v", got)
+	}
+	return result(t, request(h, method, path, signed(t, s, h, u, action, p, pre), u), status)
+}
 func fakeWrapper() wrapper {
 	return wrapper{1, protocol.ID(), protocol.B64(protocol.Random(12)), protocol.B64(protocol.Random(48))}
 }
@@ -166,15 +177,19 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	if _, e := s.anonymous.Exec(ctx, "UPDATE anon.reviews SET accepted_count=100"); e == nil {
 		t.Fatal("anonymous mutate reviews")
 	}
-	orgEnv := signed(t, s, h, u, "org-create", map[string]string{"request_id": protocol.ID(), "name": "Test organization"}, false)
+	orgPayload := map[string]string{"request_id": protocol.ID(), "name": "Test organization"}
+	orgEnv := signed(t, s, h, u, "org-create", orgPayload, false)
 	org := result(t, request(h, "POST", "/api/member/orgs", orgEnv, u), 201)["id"].(string)
-	// Exact mutation retry is cached; changed/reused challenge cannot create again.
-	result(t, request(h, "POST", "/api/member/orgs", orgEnv, u), 200)
+	// A consumed challenge cannot be reused; a retry with a fresh challenge returns the cached result.
+	if replayCached(t, s, h, u, "org-create", orgPayload, false, "POST", "/api/member/orgs", orgEnv, 200)["id"] != org {
+		t.Fatal("org retry changed")
+	}
 	path := "/api/member/orgs/" + org + "/reviews"
-	env := signed(t, s, h, u, "review-create", fakeReviewCreate(1), false)
+	createPayload := fakeReviewCreate(1)
+	env := signed(t, s, h, u, "review-create", createPayload, false)
 	v := result(t, request(h, "POST", path, env, u), 201)
 	id := v["id"].(string)
-	result(t, request(h, "POST", path, env, u), 200)
+	replayCached(t, s, h, u, "review-create", createPayload, false, "POST", path, env, 200)
 	var vaultCount int
 	if e := s.member.QueryRow(ctx, "SELECT count(*) FROM member.vault_objects WHERE account_id=$1 AND id=$2", u.id, id).Scan(&vaultCount); e != nil || vaultCount != 1 {
 		t.Fatalf("create did not atomically save review keys: %d, %v", vaultCount, e)
@@ -208,7 +223,7 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	update := map[string]any{"request_id": protocol.ID(), "expected_revision": "1", "encrypted_content": content, "max_responses": 1, "opens_at": nil, "closes_at": nil}
 	env = signed(t, s, h, u, "review-update", update, false)
 	v = result(t, request(h, "PUT", path, env, u), 200)
-	result(t, request(h, "PUT", path, env, u), 200)
+	replayCached(t, s, h, u, "review-update", update, false, "PUT", path, env, 200)
 	stale := signed(t, s, h, u, "review-update", map[string]any{"request_id": protocol.ID(), "expected_revision": "1", "encrypted_content": fakeContent(), "max_responses": 1, "opens_at": nil, "closes_at": nil}, false)
 	result(t, request(h, "PUT", path, stale, u), 409)
 	cert := result(t, request(h, "GET", "/api/member/orgs/"+org+"/certificate", nil, u), 200)
@@ -237,9 +252,10 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	}
 	publication := result(t, request(h, "POST", path+"/publication", signed(t, s, h, u, "review-publication-start", publish, false), u), 200)["publication_id"].(string)
 	result(t, request(h, "POST", path+"/publication/envelopes", signed(t, s, h, u, "review-publication-envelopes", map[string]any{"request_id": protocol.ID(), "publication_id": publication, "content_key_envelopes": testContentEnvelopes(t, h, u, id, publication)}, false), u), 200)
-	env = signed(t, s, h, u, "review-publish", map[string]any{"request_id": protocol.ID(), "expected_revision": "2", "publication_id": publication}, false)
+	publishPayload := map[string]any{"request_id": protocol.ID(), "expected_revision": "2", "publication_id": publication}
+	env = signed(t, s, h, u, "review-publish", publishPayload, false)
 	result(t, request(h, "POST", path+"/publish", env, u), 200)
-	result(t, request(h, "POST", path+"/publish", env, u), 200)
+	replayCached(t, s, h, u, "review-publish", publishPayload, false, "POST", path+"/publish", env, 200)
 	pub, e := x509.ParsePKIXPublicKey(mustDecode(d.Public))
 	if e != nil {
 		t.Fatal(e)
@@ -261,13 +277,12 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	// Two independently signed quota requests race; precisely one reserves a slot.
 	type issuance struct {
 		env     envelope
-		request string
+		payload map[string]any
 	}
 	requests := make([]issuance, 2)
 	for i := range requests {
-		req := protocol.ID()
-		p := map[string]any{"request_id": req, "issuer_key_id": d.Issuer, "blinded_message": protocol.B64(blinded), "pending_state": vaultWrite{"0", fakePendingObject()}}
-		requests[i] = issuance{signed(t, s, h, u, "issue", p, false), req}
+		p := map[string]any{"request_id": protocol.ID(), "issuer_key_id": d.Issuer, "blinded_message": protocol.B64(blinded), "pending_state": vaultWrite{"0", fakePendingObject()}}
+		requests[i] = issuance{signed(t, s, h, u, "issue", p, false), p}
 	}
 	if _, e := s.member.Exec(ctx, "UPDATE member.memberships SET certificate=$1 WHERE id=$2", expired, d.Membership); e != nil {
 		t.Fatal(e)
@@ -297,7 +312,7 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 		t.Fatal("no issue succeeded")
 	}
 	issued := result(t, responses[success], 200)
-	retry := result(t, request(h, "POST", path+"/issuances", requests[success].env, u), 200)
+	retry := replayCached(t, s, h, u, "issue", requests[success].payload, false, "POST", path+"/issuances", requests[success].env, 200)
 	if issued["blind_signature"] != retry["blind_signature"] {
 		t.Fatal("issuance retry changed")
 	}

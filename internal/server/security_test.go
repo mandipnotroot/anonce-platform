@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"github.com/mandipnotroot/anonce-platform/db"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"net/http/httptest"
@@ -26,22 +27,30 @@ func TestIntegrationChallengeAtomicityAndEpoch(t *testing.T) {
 	env := signed(t, s, h, u, "vault-write", p, false)
 	path := "/api/member/vault/objects/" + o.ID
 	result(t, request(h, "PUT", path, env, u), 409)
-	var used bool
-	if e := s.member.QueryRow(ctx, "SELECT used FROM member.challenges WHERE id=$1", env.Proof.Challenge).Scan(&used); e != nil || used {
-		t.Fatalf("rollback consumed challenge %v %v", used, e)
+	var live bool
+	if e := s.member.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM member.challenges WHERE id=$1 AND NOT used)", env.Proof.Challenge).Scan(&live); e != nil || !live {
+		t.Fatalf("rollback consumed challenge %v %v", live, e)
 	}
 	b, _ := json.Marshal(o)
 	if _, e := s.member.Exec(ctx, "INSERT INTO member.vault_objects VALUES($1,$2,2,$3)", u.id, o.ID, b); e != nil {
 		t.Fatal(e)
 	}
+	// The same challenge is still usable after the rollback, then is consumed by the committed write.
 	result(t, request(h, "PUT", path, env, u), 200)
-	result(t, request(h, "PUT", path, env, u), 200)
-	// Concurrent exact mutation retries are one atomic write plus cached result.
-	orgEnv := signed(t, s, h, u, "org-create", map[string]string{"request_id": protocol.ID(), "name": "Concurrent"}, false)
-	responses := make([]*httptest.ResponseRecorder, 8)
+	if e := s.member.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM member.challenges WHERE id=$1)", env.Proof.Challenge).Scan(&live); e != nil || live {
+		t.Fatalf("committed write left challenge %v %v", live, e)
+	}
+	replayCached(t, s, h, u, "vault-write", p, false, "PUT", path, env, 200)
+	// Concurrent retries, each with its own challenge, are one atomic write plus cached results.
+	orgPayload := map[string]string{"request_id": protocol.ID(), "name": "Concurrent"}
+	envs := make([]envelope, 8)
+	for i := range envs {
+		envs[i] = signed(t, s, h, u, "org-create", orgPayload, false)
+	}
+	responses := make([]*httptest.ResponseRecorder, len(envs))
 	var wg sync.WaitGroup
 	for i := range responses {
-		wg.Go(func() { responses[i] = request(h, "POST", "/api/member/orgs", orgEnv, u) })
+		wg.Go(func() { responses[i] = request(h, "POST", "/api/member/orgs", envs[i], u) })
 	}
 	wg.Wait()
 	var id string
@@ -62,6 +71,10 @@ func TestIntegrationChallengeAtomicityAndEpoch(t *testing.T) {
 	if created != 1 {
 		t.Fatalf("created %d", created)
 	}
+	var orgs int
+	if e := s.member.QueryRow(ctx, "SELECT count(*) FROM member.operations WHERE account_id=$1 AND request_id=$2", u.id, orgPayload["request_id"]).Scan(&orgs); e != nil || orgs != 1 {
+		t.Fatalf("operations %d %v", orgs, e)
+	}
 	// A stale login challenge cannot be upgraded to the account's newer epoch.
 	login := map[string]string{"request_id": protocol.ID(), "account_id": u.id, "method": "login-password"}
 	old := signed(t, s, h, u, "login-password", login, true)
@@ -81,7 +94,7 @@ func TestIntegrationChallengeAtomicityAndEpoch(t *testing.T) {
 	for _, w := range responses {
 		if w.Code == 200 {
 			ok++
-		} else if w.Code != 409 {
+		} else if w.Code != 409 && w.Code != 403 {
 			t.Fatalf("login replay %d %s", w.Code, w.Body.String())
 		}
 	}
@@ -135,7 +148,8 @@ func TestIntegrationCertificateAndRevocation(t *testing.T) {
 	if _, e := s.member.Exec(ctx, "UPDATE member.memberships SET certificate=$1 WHERE id=$2", cert, member); e != nil {
 		t.Fatal(e)
 	}
-	renew := signed(t, s, h, u, "certificate-renew", map[string]string{"request_id": protocol.ID()}, false)
+	renewPayload := map[string]string{"request_id": protocol.ID()}
+	renew := signed(t, s, h, u, "certificate-renew", renewPayload, false)
 	v := result(t, request(h, "POST", "/api/member/orgs/"+org+"/certificate/renew", renew, u), 200)
 	if !s.validCertificate(v["certificate"].(string), u.member.Public().(ed25519.PublicKey), org, member) {
 		t.Fatal("renew invalid")
@@ -148,7 +162,7 @@ func TestIntegrationCertificateAndRevocation(t *testing.T) {
 	if current["expires_at"] != v["expires_at"] {
 		t.Fatal("GET certificate expiry mismatch")
 	}
-	retry := result(t, request(h, "POST", "/api/member/orgs/"+org+"/certificate/renew", renew, u), 200)
+	retry := replayCached(t, s, h, u, "certificate-renew", renewPayload, false, "POST", "/api/member/orgs/"+org+"/certificate/renew", renew, 200)
 	if retry["certificate"] != v["certificate"] {
 		t.Fatal("renew retry changed")
 	}
@@ -230,4 +244,61 @@ func TestIntegrationCredentialChangesLogoutAndLargeVault(t *testing.T) {
 	env = signed(t, s, h, u, "vault-write", map[string]any{"request_id": protocol.ID(), "expected_revision": "0", "object": pending}, false)
 	result(t, request(h, "DELETE", "/api/member/session", nil, u), 200)
 	result(t, request(h, "PUT", "/api/member/vault/objects/"+pending.ID, env, u), 401)
+}
+
+// One challenge guards exactly one protected write, however many transactions race for it.
+func TestIntegrationChallengeSingleConcurrentUse(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	ctx := t.Context()
+	env := signed(t, s, h, u, "vault-write", map[string]any{"request_id": protocol.ID(), "expected_revision": "0", "object": fakeObject()}, false)
+	x := &verified{Proof: env.Proof, Account: u.id}
+	const n = 8
+	errs := make([]error, n)
+	wrote := make([]bool, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			r := httptest.NewRequest("POST", "/", nil).WithContext(ctx)
+			tx, e := s.member.Begin(ctx)
+			if e != nil {
+				errs[i] = e
+				return
+			}
+			defer tx.Rollback(ctx)
+			if errs[i] = consumeChallenge(r, tx, x); errs[i] != nil {
+				return
+			}
+			// Each winner-candidate performs a distinct protected write.
+			if _, e = tx.Exec(ctx, "INSERT INTO member.settings(name,value) VALUES($1,$2)", "challenge-use-"+protocol.ID(), []byte{byte(i)}); e != nil {
+				errs[i] = e
+				return
+			}
+			if errs[i] = tx.Commit(ctx); errs[i] == nil {
+				wrote[i] = true
+			}
+		})
+	}
+	wg.Wait()
+	wins := 0
+	for i, e := range errs {
+		switch p, ok := errors.AsType[problem](e); {
+		case e == nil && wrote[i]:
+			wins++
+		case ok && p.status == 409 && p.code == "challenge_used":
+		default:
+			t.Fatalf("use %d: %v", i, e)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("%d concurrent uses of one challenge succeeded", wins)
+	}
+	var live bool
+	if e := s.member.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM member.challenges WHERE id=$1)", env.Proof.Challenge).Scan(&live); e != nil || live {
+		t.Fatalf("challenge survived use: %v %v", live, e)
+	}
+	if _, e := s.member.Exec(ctx, "DELETE FROM member.settings WHERE name LIKE 'challenge-use-%'"); e != nil {
+		t.Fatal(e)
+	}
 }

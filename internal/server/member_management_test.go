@@ -49,7 +49,7 @@ func TestIntegrationMemberManagement(t *testing.T) {
 		env := signed(t, s, h, actor, "member-add", p, false)
 		v := result(t, request(h, "POST", path, env, actor), status)
 		if status == 201 {
-			result(t, request(h, "POST", path, env, actor), 200)
+			replayCached(t, s, h, actor, "member-add", p, false, "POST", path, env, 200)
 		}
 		return v
 	}

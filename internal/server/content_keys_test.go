@@ -172,9 +172,9 @@ func TestIntegrationContentKeyDelivery(t *testing.T) {
 	}
 	upload(envelopes, 409)
 	remaining := map[string]any{"request_id": protocol.ID(), "publication_id": publication, "content_key_envelopes": envelopes[1:]}
-	batch := signed(t, s, h, owner, "review-publication-envelopes", remaining, false)
 	batchResponses := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
+		batch := signed(t, s, h, owner, "review-publication-envelopes", remaining, false)
 		go func() { batchResponses <- request(h, "POST", path+"/publication/envelopes", batch, owner) }()
 	}
 	result(t, <-batchResponses, 200)
@@ -182,9 +182,9 @@ func TestIntegrationContentKeyDelivery(t *testing.T) {
 	remaining["content_key_envelopes"] = envelopes[:1]
 	result(t, request(h, "POST", path+"/publication/envelopes", signed(t, s, h, owner, "review-publication-envelopes", remaining, false), owner), 409)
 	finalPayload["request_id"] = protocol.ID()
-	env := signed(t, s, h, owner, "review-publish", finalPayload, false)
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
+		env := signed(t, s, h, owner, "review-publish", finalPayload, false)
 		go func() { responses <- request(h, "POST", path+"/publish", env, owner) }()
 	}
 	result(t, <-responses, 200)
