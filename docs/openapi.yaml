@@ -257,7 +257,12 @@ paths:
     post:
       operationId: authenticationParameters
       summary: Fetch account KDF parameters by normalized email
-      description: Plain JSON. Email is trimmed and lowercased, including local part; mailbox ownership is not verified.
+      description: |
+        Plain JSON. Email is trimmed and lowercased, including local part; mailbox ownership is not verified.
+        Unknown emails receive 200 with a deterministic decoy of the same shape: account ID, KDF salt and
+        recovery salt are HMAC-SHA-256 outputs under a server-only subkey; KDF cost parameters equal the
+        browser's; credential_epoch derives from the decoy account ID (mostly 1). Decoys are stable across
+        restarts and do not reveal whether the email is registered, within the limits in SECURITY.md.
       security: []
       parameters: [{ $ref: "#/components/parameters/Origin" }]
       requestBody:
@@ -288,7 +293,6 @@ paths:
                   { schema: { $ref: "#/components/schemas/AuthParameters" } },
               },
           }
-        "404": { $ref: "#/components/responses/NotFound" }
         <<: *PreauthenticationErrors
   /api/member/challenges:
     post:
@@ -299,6 +303,8 @@ paths:
         Other action strings require same-account session and matching CSRF token.
         Action has at most 64 UTF-8 bytes; no action allowlist is enforced here.
         Registration epoch is 0; other epochs come from account/session.
+        login-password and login-recovery for an unknown account_id succeed with a decoy
+        epoch derived from the account ID alone (matching auth/params), so account existence is not revealed.
       security: [{}, { SessionCookie: [] }]
       parameters:
         [
@@ -324,7 +330,6 @@ paths:
                   { schema: { $ref: "#/components/schemas/Challenge" } },
               },
           }
-        "404": { $ref: "#/components/responses/NotFound" }
         <<: *AuthenticatedWriteErrors
   /api/member/register:
     post:
@@ -360,7 +365,7 @@ paths:
     post:
       operationId: login
       summary: Create twelve-hour full or recovery session
-      description: "SignedEnvelope payload decodes to Login. Action equals method; password_sig for login-password, recovery_sig for login-recovery. No session required. No cached general retry."
+      description: "SignedEnvelope payload decodes to Login. Action equals method; password_sig for login-password, recovery_sig for login-recovery. No session required. No cached general retry. An unknown account returns the same 401 invalid_credentials as a wrong signature on a real account."
       x-challenge-action: login-password or login-recovery
       x-payload-schema: "#/components/schemas/Login"
       security: []

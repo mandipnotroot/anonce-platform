@@ -29,6 +29,13 @@
 ## Security limitations
 
 - Upstream container-component advisories remain unresolved.
+- Account enumeration is only partly mitigated: `auth/params`, login challenges,
+  and sign-in return deterministic decoys for unknown emails
+  ([protocol](docs/protocol.md#decoy-accounts-for-unknown-emails)). Registration
+  still returns `email_exists`, because no email verification exists. Repeated
+  observation over time can reveal a real account, since its salt and epoch change
+  with credential changes. Epochs above 5 are suggestive. Timing is made comparable,
+  not proven equal.
 - See [architecture and trust boundaries](docs/architecture.md),
   [protocol](docs/protocol.md), and [deployment guidance](docs/operations.md)
   for security assumptions and limitations.

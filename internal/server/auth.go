@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"io"
@@ -248,11 +249,16 @@ func (s *Server) params(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
+	// The decoy is computed on both paths so work is comparable.
+	d := s.decoy(email)
 	var id, salt string
 	var epoch int64
 	var kd json.RawMessage
-	if e := s.member.QueryRow(r.Context(), "SELECT id,epoch,password_kdf,recovery_salt FROM member.accounts WHERE email=$1", email).Scan(&id, &epoch, &kd, &salt); e != nil {
-		fail(w, problem{404, "not_found"})
+	switch e := s.member.QueryRow(r.Context(), "SELECT id,epoch,password_kdf,recovery_salt FROM member.accounts WHERE email=$1", email).Scan(&id, &epoch, &kd, &salt); {
+	case errors.Is(e, pgx.ErrNoRows):
+		id, epoch, kd, salt = d.ID, d.Epoch, d.KDF, d.RecoverySalt
+	case e != nil:
+		fail(w, e)
 		return
 	}
 	write(w, 200, map[string]any{"account_id": id, "credential_epoch": strconv.FormatInt(epoch, 10), "password_kdf": kd, "recovery_salt": salt})
@@ -270,7 +276,8 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if _, e := protocol.Decode(p.Account, 16); e != nil {
+	accountID, e := protocol.Decode(p.Account, 16)
+	if e != nil {
 		fail(w, bad("invalid_account"))
 		return
 	}
@@ -294,8 +301,12 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch, sessionHash = a.Epoch, a.Hash
 	} else if p.Action != "register" {
-		if e = s.member.QueryRow(r.Context(), "SELECT epoch FROM member.accounts WHERE id=$1", p.Account).Scan(&epoch); e != nil {
-			fail(w, problem{404, "not_found"})
+		decoy := s.decoyEpoch(accountID)
+		switch e = s.member.QueryRow(r.Context(), "SELECT epoch FROM member.accounts WHERE id=$1", p.Account).Scan(&epoch); {
+		case errors.Is(e, pgx.ErrNoRows):
+			epoch = decoy
+		case e != nil:
+			fail(w, e)
 			return
 		}
 	}
@@ -451,14 +462,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := &session{Account: p.Account}
-	if e = s.member.QueryRow(r.Context(), "SELECT epoch,password_public,recovery_public,email FROM member.accounts WHERE id=$1", p.Account).Scan(&a.Epoch, &a.Password, &a.Recovery, &a.Email); e != nil {
+	sig := x.Proof.Password
+	if p.Method == "login-recovery" {
+		sig = x.Proof.Recovery
+	}
+	switch e = s.member.QueryRow(r.Context(), "SELECT epoch,password_public,recovery_public,email FROM member.accounts WHERE id=$1", p.Account).Scan(&a.Epoch, &a.Password, &a.Recovery, &a.Email); {
+	case errors.Is(e, pgx.ErrNoRows):
+		// Unknown accounts fail exactly like a wrong signature on a real one.
+		s.decoyVerify(sig, x.Transcript)
 		fail(w, problem{401, "invalid_credentials"})
 		return
+	case e != nil:
+		fail(w, e)
+		return
 	}
-	key, sig := a.Password, x.Proof.Password
+	key := a.Password
 	a.Scope = "full"
 	if p.Method == "login-recovery" {
-		key, sig = a.Recovery, x.Proof.Recovery
+		key = a.Recovery
 		a.Scope = "recovery"
 	}
 	if x.Account != p.Account || x.Epoch != a.Epoch || !checkSig(key, sig, x.Transcript) {

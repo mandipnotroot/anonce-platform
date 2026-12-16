@@ -50,6 +50,18 @@
 - Authentication seed: `HKDF(entropy,T,E('recovery-auth'),32)`; wrapping key uses info `E('recovery-wrap')`.
 - Authentication seeds instantiate Ed25519; only public keys reach the server.
 
+### Decoy accounts for unknown emails
+
+- `auth/params`, login challenges, and `POST /session` answer for unknown accounts as for real ones.
+- Server-only subkey: `K = HKDF(master,deployment_id,"anonce/server/decoy-account/v1",32)`; a second subkey with info `"anonce/server/decoy-signature/v1"` seeds the dummy signature check. Neither key is used for anything else.
+- For normalized email `m`, with `M(label,x) = HMAC-SHA256(K,E(label,x))`:
+  - `account_id = M('account-id',m)[:16]`.
+  - KDF `salt = M('kdf-salt',m)[:16]`; `recovery_salt = M('recovery-salt',m)`.
+  - KDF parameters equal the browser's; `password_kdf` is serialized in PostgreSQL `jsonb` key order.
+- `credential_epoch = 1 + n`, where `n` counts consecutive zero 2-bit groups (at most 4) in the low bits of `M('epoch',account_id)[0]`. Roughly three quarters of decoys are epoch 1; the maximum is 5. `auth/params` and login challenges both derive it from the account ID alone.
+- An unknown account fails `POST /session` with the same `401 invalid_credentials` as a wrong signature, after a dummy signature check.
+- Limits: `register` still returns `email_exists` (no email verification exists); a real account's salt and epoch change with credential changes, so repeated observation can reveal it; epochs above 5 are never decoys; timing is made comparable, not proven equal.
+
 ## Vault
 
 - Generate random 32-byte master key `V`; wrap it independently for password and recovery.
