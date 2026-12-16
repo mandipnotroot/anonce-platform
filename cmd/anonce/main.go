@@ -31,6 +31,8 @@ func run() error {
 		return e
 	}
 	defer s.Close()
+	// Deferred after Close so the worker finishes before the pools are closed.
+	defer s.StartCleanup(ctx)()
 	addr := os.Getenv("ANONCE_ADDR")
 	if addr == "" {
 		addr = ":8080"

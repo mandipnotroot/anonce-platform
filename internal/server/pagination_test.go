@@ -4,7 +4,6 @@ package server
 import (
 	"net/url"
 	"testing"
-	"time"
 
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 )
@@ -61,42 +60,4 @@ func TestIntegrationMemberPagination(t *testing.T) {
 	// Authorization is unchanged: a non-owner cannot page.
 	outsider := newUser(t, s, h)
 	result(t, request(h, "GET", path, nil, outsider), 403)
-}
-
-func TestIntegrationChallengePruning(t *testing.T) {
-	s := testServer(t)
-	h := s.Handler()
-	now := time.Now()
-	prefix := protocol.ID()[:16]
-	ids := map[string]int64{
-		prefix + "old": now.Add(-2 * challengePruneGrace).Unix(),
-		prefix + "new": now.Add(-time.Minute).Unix(),
-		prefix + "fut": now.Add(time.Minute).Unix(),
-	}
-	for id, expires := range ids {
-		if _, err := s.member.Exec(t.Context(), "INSERT INTO member.challenges(id,account_id,action,epoch,payload_hash,nonce,expires) VALUES($1,'a','test',1,''::bytea,''::bytea,$2)", id, expires); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s.challengePruned.Store(0)
-	body := map[string]string{"account_id": protocol.ID(), "action": "register", "payload_hash": protocol.B64(protocol.Hash([]byte("x")))}
-	result(t, request(h, "POST", "/api/member/challenges", body, nil), 200)
-	exists := func(id string) bool {
-		var n int
-		if err := s.member.QueryRow(t.Context(), "SELECT count(*) FROM member.challenges WHERE id=$1", id).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n == 1
-	}
-	if exists(prefix+"old") || !exists(prefix+"new") || !exists(prefix+"fut") {
-		t.Fatal("expected only long-expired challenge to be pruned")
-	}
-	// Throttled: an immediate second request does not scan again.
-	if _, err := s.member.Exec(t.Context(), "INSERT INTO member.challenges(id,account_id,action,epoch,payload_hash,nonce,expires) VALUES($1,'a','test',1,''::bytea,''::bytea,1)", prefix+"two"); err != nil {
-		t.Fatal(err)
-	}
-	result(t, request(h, "POST", "/api/member/challenges", body, nil), 200)
-	if !exists(prefix + "two") {
-		t.Fatal("pruning was not throttled")
-	}
 }

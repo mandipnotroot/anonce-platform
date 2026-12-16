@@ -320,29 +320,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	s.pruneChallenges(r.Context(), time.Now())
 	write(w, 200, map[string]string{"challenge_id": id, "account_id": p.Account, "action": p.Action, "payload_hash": p.Hash, "nonce": protocol.B64(nonce), "credential_epoch": strconv.FormatInt(epoch, 10), "expires_at": strconv.FormatInt(expires, 10)})
-}
-
-const (
-	challengePruneInterval = 30 * time.Second
-	challengePruneGrace    = time.Hour
-	challengePruneBatch    = 1000
-)
-
-// pruneChallenges removes a bounded batch of long-expired challenges, at most
-// once per interval per process. Challenges are unusable after expiry, so
-// removal cannot affect replay checks or retries (those use member.operations).
-// SKIP LOCKED never waits on rows held by challenge consumption. Pruning is
-// best effort and never fails the request.
-func (s *Server) pruneChallenges(ctx context.Context, now time.Time) {
-	last := s.challengePruned.Load()
-	if now.UnixNano()-last < int64(challengePruneInterval) || !s.challengePruned.CompareAndSwap(last, now.UnixNano()) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_, _ = s.member.Exec(ctx, "DELETE FROM member.challenges WHERE id IN (SELECT id FROM member.challenges WHERE expires<$1 LIMIT $2 FOR UPDATE SKIP LOCKED)", now.Add(-challengePruneGrace).Unix(), challengePruneBatch)
 }
 
 type registration struct {

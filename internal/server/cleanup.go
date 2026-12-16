@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package server
+
+import (
+	"context"
+	"log"
+	"sync"
+	"time"
+)
+
+const (
+	cleanupInterval   = time.Minute
+	cleanupBatch      = 1000
+	cleanupMaxBatches = 10
+	cleanupTimeout    = 30 * time.Second
+)
+
+// cleanupStep deletes one kind of expired row. The query takes the batch size
+// as $1 and must lock candidate rows with SKIP LOCKED so it never waits on a
+// concurrent transaction.
+type cleanupStep struct {
+	name  string
+	query string
+}
+
+// cleanupSteps are independent; a failure in one never affects the others.
+var cleanupSteps = []cleanupStep{
+	// Expiry matches challenge verification and consumption, which accept expires == now.
+	{"challenges", "DELETE FROM member.challenges WHERE id IN (SELECT id FROM member.challenges WHERE expires<extract(epoch FROM clock_timestamp())::bigint LIMIT $1 FOR UPDATE SKIP LOCKED)"},
+	{"sessions", "DELETE FROM member.sessions WHERE id_hash IN (SELECT id_hash FROM member.sessions WHERE expires_at<=now() LIMIT $1 FOR UPDATE SKIP LOCKED)"},
+	{"invites", "DELETE FROM member.invites WHERE id_hash IN (SELECT id_hash FROM member.invites WHERE expires_at<=now() LIMIT $1 FOR UPDATE SKIP LOCKED)"},
+}
+
+// StartCleanup runs a cleanup pass now and then about once a minute until ctx
+// is cancelled or the returned stop function is called. stop cancels the
+// worker and waits for it to finish, so it must run before Close. It is safe to
+// call more than once.
+func (s *Server) StartCleanup(ctx context.Context) (stop func()) {
+	return s.startCleanup(ctx, cleanupInterval)
+}
+
+func (s *Server) startCleanup(ctx context.Context, interval time.Duration) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		s.cleanup(ctx, cleanupSteps)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.cleanup(ctx, cleanupSteps)
+			}
+		}
+	})
+	return sync.OnceFunc(func() {
+		cancel()
+		wg.Wait()
+	})
+}
+
+// cleanup is one bounded pass. Each step deletes in batches of cleanupBatch,
+// repeating while batches are full, up to cleanupMaxBatches per step; leftovers
+// are taken by the next pass. Failures are logged generically (step name only)
+// because database errors can carry row values. Cancellation is not logged.
+func (s *Server) cleanup(parent context.Context, steps []cleanupStep) {
+	ctx, cancel := context.WithTimeout(parent, cleanupTimeout)
+	defer cancel()
+	for _, step := range steps {
+		for range cleanupMaxBatches {
+			tag, e := s.member.Exec(ctx, step.query, cleanupBatch)
+			if e != nil {
+				if parent.Err() == nil {
+					log.Printf("cleanup step failed: %s", step.name)
+				}
+				break
+			}
+			if tag.RowsAffected() < cleanupBatch {
+				break
+			}
+		}
+	}
+}

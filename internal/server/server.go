@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -35,7 +34,6 @@ type Server struct {
 	receiptTrust                         protocol.ReceiptTrust
 	mu                                   sync.Mutex
 	publicRate, sessionRate              rateWindow
-	challengePruned                      atomic.Int64
 }
 
 type rateWindow struct {
