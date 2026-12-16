@@ -2011,8 +2011,7 @@ components:
         vault_write:
           {
             $ref: "#/components/schemas/VaultWrite",
-            description: Matching review object ID; expected_revision "0",
-            object revision "1".,
+            description: 'Matching review object ID; expected_revision "0", object revision "1".',
           }
     ReviewUpdate:
       type: object
