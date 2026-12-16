@@ -36,6 +36,13 @@
   observation over time can reveal a real account, since its salt and epoch change
   with credential changes. Epochs above 5 are suggestive. Timing is made comparable,
   not proven equal.
+- Issuance and submission records are not fully unlinkable:
+  - While both exist, database row order and transaction IDs (for example `xmin` and `ctid`) can still link an issuance to a submission. Issuance rows are deleted after a review closes.
+  - Count changes while a review is open reveal arrival times, because creators can read answers live.
+  - Backups, WAL, and not-yet-vacuumed storage may retain deleted rows.
+  - Network or timing correlation and malicious served code are not prevented
+    ([privacy boundary](docs/architecture.md#privacy-boundary)).
+  - After a review closes, an unconfirmed response cannot be recovered from a different browser.
 - See [architecture and trust boundaries](docs/architecture.md),
   [protocol](docs/protocol.md), and [deployment guidance](docs/operations.md)
   for security assumptions and limitations.

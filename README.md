@@ -38,6 +38,7 @@ Anonce is released; use synthetic data. See the
   signed encrypted reviews for members approved at publication.
 - Obtain blind response authorizations through approved membership.
 - Submit encrypted answers anonymously; only the review creator decrypts and exports responses.
+  The response page explains who can see what.
 - Change passwords or recover access on another device.
 - If response delivery is uncertain, use **Check status** or retry the saved pending
   response in the original browser; do not create a new response just because a

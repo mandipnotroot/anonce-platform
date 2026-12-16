@@ -11,11 +11,34 @@
 
 - Cursor pagination (100 per page, `after`/`next`) for the organization member
   list, and a "Load more members" control in the interface.
+- A "Who can see what?" section on the response page.
 - Code of conduct, issue forms, and a pull request template covering Conventional
   Commits, verification evidence, and synthetic-data-only reporting.
 
 ### Changed
 
+- Receipts record only the UTC day of acceptance (00:00 UTC, still receipt
+  version 2). Opening and closing still use exact server time. Older receipts
+  keep exact seconds and verify unchanged; the interface shows a UTC date, and
+  results and JSON/CSV exports round down to the day.
+- Encrypted answers are space-padded to 4096, 16384, 65536, 262144, or the
+  configured response limit (smallest that fits, tag included). The limit
+  applies to the unpadded response; older unpadded responses still decrypt. The
+  size class remains visible.
+- A background cleanup runs at startup, about every minute, and after a manual
+  close, independent of traffic. It deletes expired challenges, sessions, and
+  invites in bounded batches, retries failures on the next pass, and logs only
+  a generic step name.
+- After a review closes, its issuance rows and matching pending vault objects
+  are deleted: promptly after a manual close, otherwise within about a minute.
+  Counts, content-key envelopes, submissions, and receipts are kept. Fetching an
+  issuance then returns 404 and retrying one returns 410. An exact submission
+  retry and receipt lookup still work from the original browser, but an
+  unconfirmed response can no longer be recovered from a different browser after
+  close. Database row order and transaction IDs can still link an issuance to a
+  submission while both exist; see [SECURITY.md](SECURITY.md#security-limitations).
+  Reviews already closed are purged the first time the updated server starts.
+  The schema version stays 3; existing deployments need no database change.
 - Split the browser source into `web/js/{app,crypto,lib,ui}` and `web/styles`,
   with generated bundles in `web/dist` and browser tests in `tests/web`, so test
   files are no longer part of the served web directory. The application facade
@@ -134,13 +157,22 @@
 
 ### Security
 
+- The proxy strips `Forwarded`, `X-Forwarded-For`, `X-Real-IP`,
+  `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP`, `User-Agent`,
+  `Accept-Language`, `Referer`, and `Sec-CH-UA*` on every route, and `Cookie`
+  and `Authorization` on `/api/anon/*`. The proxy itself still sees client
+  addresses.
+- A challenge is now deleted in the same transaction as the protected write, so
+  a rolled-back request leaves it usable. Resending an identical envelope after
+  success fails with 403 `invalid_challenge`; concurrent losers get 409
+  `challenge_used`. Retrying a cached operation uses the same `request_id` and
+  payload with a new challenge.
 - Pre-sign-in endpoints no longer reveal whether an email or account is
   registered: `auth/params`, login challenges, and sign-in return deterministic
   decoys (HMAC under a dedicated derived key) for unknown accounts, and a failed
   sign-in is identical for unknown and wrong-signature cases. Registration still
   returns `email_exists`; see [SECURITY.md](SECURITY.md) for residual limits.
   Database errors on these paths now return server errors, not 404 or 401.
-- Expired authentication challenges are pruned.
 - Sign-in and recovery parameter lookups omit credentials.
 - Additional in-memory key material is cleared after use. JavaScript cannot
   guarantee erasure.

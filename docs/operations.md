@@ -84,7 +84,9 @@ intend to supply different reviewed initialization scripts.
 
 - Limits are optional; the browser receives effective values from `/api/public/config`.
 - Text and JSON limits measure UTF-8 bytes, not characters. Response limits include
-  the 16-byte authentication tag, before base64url encoding.
+  the 16-byte authentication tag, before base64url encoding. The browser checks
+  `ANONCE_MAX_RESPONSE_BYTES` against the unpadded response, and the server rejects
+  any ciphertext over it; encrypted answers are padded to a size class that never exceeds it ([protocol](protocol.md#response-encryption-and-receipts)).
 
 | Variable                       | Default / maximum | Minimum |
 | ------------------------------ | ----------------: | ------: |
@@ -245,10 +247,20 @@ and Compose project for restart, and retain `.env` and the server key. Do not us
 - Compose waits for application readiness before starting Caddy.
 - The application readiness probe checks both database roles; an unhealthy status after startup does not automatically restart the container or stop Caddy.
 - Compose allows 30 seconds for application shutdown, including its 15-second HTTP drain.
-- Caddy strips listed identity headers on anonymous routes; backend must ignore transport identity and all unrecognized identity headers.
+- Caddy strips these headers on every route: `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP`, `User-Agent`, `Accept-Language`, `Referer`, and `Sec-CH-UA*`. It also strips `Cookie` and `Authorization` on `/api/anon/*` only.
+- Caddy itself still sees client addresses; the backend must ignore transport identity and all unrecognized identity headers.
 - Do not add access logs, request tracing, or identifying database statement logs.
 - The host/network can still observe timing and addresses; this is not protection
   against malicious served code or traffic correlation.
+
+### Background cleanup
+
+- The application cleans up at startup, about every minute, and after a manual review close, independent of traffic.
+- Each pass deletes, in bounded batches:
+  - expired authentication challenges (five-minute lifetime, no grace), sessions, and invites;
+  - issuance rows and matching pending vault objects of closed reviews ([architecture](architecture.md#issuance-purge-after-close)).
+- A failed step is retried on the next pass. The log line names only the step (for example `cleanup step failed: purge`), never row values.
+- Leftovers beyond a pass's bounds are taken by later passes.
 
 ## Troubleshooting
 
@@ -292,6 +304,7 @@ docker compose exec -T db pg_dump -U anonce_admin -d anonce -Fc > anonce.dump
 ```
 
 - Encrypt backups before off-host storage; restrict access and retention.
+- Backups, WAL, and not-yet-vacuumed storage can retain rows that cleanup has deleted, including issuance rows; apply the same retention and access limits.
 - Back up the server key separately in encrypted storage: database-only recovery is not sufficient.
 - Preserve role initialization/configuration securely, too.
 - Never commit dumps or secrets.

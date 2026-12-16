@@ -155,7 +155,7 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 | Draft/publication    | Draft creation atomically stores encrypted content and the creator's encrypted content/recipient keys. Drafts are revisioned. Publication freezes signed descriptor bytes containing the saved encrypted envelope. Each review has a dedicated RSA issuer. |
 | Quota                | `max_responses` is a configurable positive integer, default 1, limiting authorizations **per member**, not global submissions.                                                                                                                             |
 | Issuance reservation | Locks member and review rows, checks active membership and eligibility, and reserves unique `(review,membership,slot)` with `slot <= max_responses`.                                                                                                       |
-| Issuance retry       | Each new issuance uses a new `request_id`. The same ID and request hash returns the cached signature; changed content conflicts.                                                                                                                           |
+| Issuance retry       | Each new issuance uses a new `request_id`. The same ID and request hash, sent with a new challenge, returns the cached signature; changed content conflicts. After the review closes and its issuance rows are purged, a retry returns 410 `closed`.       |
 | Issuance commit      | Saves encrypted pending state and quota/signature cache atomically.                                                                                                                                                                                        |
 | Revocation           | Blocks future issuance, not already issued tokens.                                                                                                                                                                                                         |
 | Existing spend       | An identical submission hash returns the original receipt even after closure; a different hash conflicts.                                                                                                                                                  |
@@ -168,6 +168,15 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - The server cannot validate encrypted question or answer semantics.
 - Browser validation enforces content and answer rules.
 - One unreadable response must not block other reviewer results or exports.
+- Receipts record only the UTC acceptance day ([protocol](protocol.md#response-encryption-and-receipts)).
+
+#### Issuance purge after close
+
+- After a review closes (manually or when `closes_at` passes), its `member.issuances` rows and the matching pending vault objects are deleted.
+- Deletion follows promptly after a manual close; otherwise it happens within about a minute, including for reviews that were already closed ([operations](operations.md#background-cleanup)).
+- `issued_count`, `accepted_count`, content-key envelopes, submissions, and receipts are kept.
+- Afterwards, `GET` of an issuance returns 404 and an issuance retry returns 410 `closed`.
+- Accepted tradeoff: an exact submission retry and receipt lookup still work from the original browser, but an unconfirmed response can no longer be recovered from a different browser after close.
 
 ### Browser publication retries
 
@@ -190,6 +199,7 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - Revocation cannot erase previously obtained content or keys.
 - This version has no content-key rotation.
 - Review content is not padded: ciphertext lengths remain visible.
+- Encrypted answers are space-padded to size classes; the class remains visible ([protocol](protocol.md#response-encryption-and-receipts)).
 - Review/org/creator IDs, certificates, public keys, schedules, quotas, revisions, and counts remain server-visible.
 - Quotas and schedules remain plaintext because the server enforces them; public descriptors omit them.
 - Public descriptors omit creator account IDs and retain organization/membership IDs and certificates for trust verification.
@@ -199,8 +209,7 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - Encryption does not protect plaintext copies or snapshots retained outside the encrypted format.
 
 - Public/anonymous fetches use `credentials: "omit"`, `referrerPolicy: "no-referrer"`, and `redirect: "error"`.
-- On anonymous routes, the proxy strips Cookie, Authorization and listed identifying
-  headers; the backend rejects Cookie/Authorization rather than using them.
+- On anonymous routes, the proxy strips Cookie and Authorization; on every route it strips the identifying headers listed in [operations](operations.md#persistent-state-and-runtime-boundaries). The backend rejects Cookie/Authorization on anonymous routes rather than using them. The proxy itself still sees client addresses.
 - Logs, telemetry and errors must not recreate an identifying submission trail.
 
 - Dashboard completion derives only from locally encrypted records with verified acceptance receipts.
@@ -217,6 +226,10 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - Acceptance also trusts database-held issuer context.
 - Protect database integrity and retain trusted historical receipt public keys in the deployment configuration.
 
+- Remaining linkage limits:
+  - While issuance and submission records both exist, database row order and transaction IDs (for example `xmin` and `ctid`) can still link an issuance to a submission. The post-close purge shortens this window; it does not remove it.
+  - Count changes while a review is open reveal arrival times, because creators can read answers live.
+  - Backups, WAL, and not-yet-vacuumed storage may retain deleted rows ([operations](operations.md#backup-and-restore)).
 - This does not hide network IP/timing correlation, tiny anonymity sets, malicious served JavaScript, operator access, issuer minting or server-CA substitution.
 - Independent security review is optional; no completed audit is claimed.
 - Rotating a recovery phrase does not revoke compromised encrypted snapshots: full compromise repair requires a new vault key, object re-encryption and membership-key rotation.

@@ -7,8 +7,9 @@ info:
     Implemented Go server contract. Binary strings use canonical unpadded base64url;
     IDs decode to 16 bytes, hashes and public keys to 32 bytes unless stated otherwise.
     Member decimal strings are canonical nonnegative signed-64-bit integers;
-    receipt accepted_at permits the full unsigned-64-bit range. Timestamps are
-    Unix seconds. String size checks in Go measure UTF-8 bytes, not characters.
+    receipt accepted_at permits the full unsigned-64-bit range; new receipts hold
+    the UTC day start, older ones exact seconds. Timestamps are Unix seconds.
+    String size checks in Go measure UTF-8 bytes, not characters.
     JSON decoding rejects unknown/duplicate fields and trailing JSON. Go zero values
     apply to omitted fields; schema required fields describe usable client requests.
 
@@ -48,7 +49,11 @@ info:
     bytes; changed reuse returns 409 request_conflict. Authorization precedes
     sensitive cached results. Registration, login and credential changes do not
     provide this general operation cache. Challenge verification still applies
-    to signed retries; challenges expire after five minutes.
+    to signed retries; challenges expire after five minutes. A challenge is
+    deleted in the same transaction as the protected write, so an identical
+    envelope resent after success fails with 403 invalid_challenge, and a
+    concurrent loser receives 409 challenge_used. A retry of a cached operation
+    sends the same request_id and payload with a new challenge.
 servers:
   - url: /
 security:
@@ -172,8 +177,10 @@ paths:
         Plain JSON, no envelope. Rejects Cookie and Authorization. Verifies RFC 9474
         RSABSSA-SHA384-PSS-Randomized authorization and atomically spends serial.
         Exact prior submission returns original receipt before closed-state checks;
-        different submission for spent serial returns 409 conflict. Authorization
-        remains usable after membership revocation. Ciphertext includes AEAD tag.
+        receipt accepted_at is the UTC day start. Opening and closing use exact
+        server time. Different submission for spent serial returns 409 conflict.
+        Authorization remains usable after membership revocation. Ciphertext
+        includes AEAD tag.
       security: []
       parameters: [{ $ref: "#/components/parameters/Origin" }]
       requestBody:
@@ -1066,7 +1073,7 @@ paths:
     post:
       operationId: closeReview
       summary: Compare-and-swap close published review
-      description: "SignedEnvelope payload decodes to RevisionRequest. Action review-close; creator and approved member, full session, membership_sig."
+      description: "SignedEnvelope payload decodes to RevisionRequest. Action review-close; creator and approved member, full session, membership_sig. Issuance rows and matching pending vault objects are then purged in the background."
       x-challenge-action: review-close
       x-payload-schema: "#/components/schemas/RevisionRequest"
       parameters:
@@ -1089,9 +1096,11 @@ paths:
         SignedEnvelope payload decodes to IssuanceRequest. Action issue; approved
         member with currently valid certificate, full session, membership_sig.
         Atomically stores pending_state object, cached blind signature and slot.
-        Exact request_id/payload retry returns original result before consuming
-        challenge or checking open window/quota; changed payload is request_conflict.
-        Verification and current membership checks still precede cached result.
+        Exact request_id/payload retry with a new challenge returns the original
+        result without consuming that challenge or checking open window/quota;
+        changed payload is request_conflict. Verification and current membership
+        checks still precede cached result. After the review closes, issuance rows
+        are purged and a retry returns 410 closed.
       x-challenge-action: issue
       x-payload-schema: "#/components/schemas/IssuanceRequest"
       parameters:
@@ -1131,7 +1140,7 @@ paths:
     get:
       operationId: getIssuance
       summary: Recover own cached issuance without spending another slot
-      description: Original issuing member only; currently approved organization membership and full session required.
+      description: Original issuing member only; currently approved organization membership and full session required. Returns 404 once the review has closed and its issuance rows have been purged.
       responses:
         "200": { $ref: "#/components/responses/Issuance" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2270,7 +2279,7 @@ components:
             $ref: "#/components/schemas/Binary",
             minLength: 22,
             maxLength: 349526,
-            description: Decodes to 16..524288 bytes including 16-byte tag; new submissions obey max_response_bytes. HPKE X25519/HKDF-SHA-256/ChaCha20-Poly1305.,
+            description: "Decodes to 16..524288 bytes including 16-byte tag. The browser checks max_response_bytes against the unpadded response, and the server rejects any ciphertext over the limit. New submissions are space-padded to 4096, 16384, 65536, 262144 or max_response_bytes bytes (smallest that fits, never above the limit); older unpadded responses remain valid. HPKE X25519/HKDF-SHA-256/ChaCha20-Poly1305.",
           }
     ReceiptLookup:
       {

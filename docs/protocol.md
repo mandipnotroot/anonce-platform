@@ -35,10 +35,15 @@
 | Challenge rule  | Behavior                                                                    |
 | --------------- | --------------------------------------------------------------------------- |
 | Origin          | Browser's known configured origin, not an untrusted response value          |
-| Lifetime        | Five minutes; one-use                                                       |
+| Lifetime        | Five minutes, no grace; one-use                                             |
 | Session binding | Required except for `register`, `login-password`, and `login-recovery`      |
 | Registration    | Epoch 0; verifies proposed public keys                                      |
 | Mutation proof  | Membership by default; credential actions also require API-specified proofs |
+
+- The challenge row is deleted in the same transaction as the protected write; a rollback leaves it usable.
+- Resending an identical envelope after success fails with 403 `invalid_challenge`; a concurrent loser receives 409 `challenge_used`.
+- A cached operation retry sends the same `request_id` and payload with a new challenge and receives the cached result.
+- Background cleanup removes expired challenges ([operations](operations.md#background-cleanup)).
 
 - Password KDF parameters: `{v:19,salt,memory_kib:65536,iterations:3,parallelism:1,length:32}`, salt 16 bytes.
 - `P = Argon2id(password,salt,v=19,m=65536 KiB,t=3,p=1,len=32)`.
@@ -198,6 +203,7 @@ Use established libraries, not homegrown primitives.
 
 - Browser encrypts pending `{request_id,serial,descriptor_hash,prepared_message,blinded_message,inverse}` before requesting issuance.
 - The pending vault write and server quota/signature cache commit together.
+- After a review closes (manually or when `closes_at` passes), the server deletes its issuance rows and the matching pending vault objects; see [architecture](architecture.md#issuance-purge-after-close) for effects and limits.
 - Preserve exact prepared message, unblinding state and later exact submission for retries.
 
 - The authenticated pending object also includes the encrypted response.
@@ -208,6 +214,8 @@ Use established libraries, not homegrown primitives.
 - Remote recovery fetches and verifies the immutable public descriptor and
   compares its exact-byte hash with the authenticated pin before restoring local
   state. Recovery fails closed if that descriptor is unavailable or mismatched.
+  Recovery needs the pending vault object, so it cannot restore a response from
+  another browser after the review closes and the object is purged.
   Complete local pending records retain their descriptor.
 - Pad serialized UTF-8 JSON plaintext with ASCII spaces to exactly 1048576 bytes before vault encryption; reject larger plaintext.
 - Ciphertext is 1048592 bytes including the authentication tag.
@@ -232,6 +240,10 @@ Use established libraries, not homegrown primitives.
 
 - These are different objects and limits.
 - Before issuance, the browser preflights the exact response plaintext UTF-8 length plus the 16-byte tag; the server rejects oversized response ciphertext.
+- The browser checks `max_response_bytes` against the unpadded response (plaintext plus tag), so padding never makes an acceptable answer too large; the server still rejects any ciphertext over the limit.
+- The browser pads the response plaintext with ASCII spaces (valid JSON whitespace) before HPKE sealing. Ciphertext length, including the 16-byte tag, is the smallest of 4096, 16384, 65536, 262144, or `max_response_bytes` that fits; sizes at or above the configured limit are replaced by the limit, so a ciphertext never exceeds it.
+- Readers accept the trailing whitespace; older unpadded responses still decrypt.
+- Padding hides exact length only: the size class, timing, and other metadata remain visible.
 - Registration accepts at most 32 initial `vault_objects`.
 
 - Submission: `{review_id,issuer_key_id,prepared_message,signature,enc,ciphertext}`; `enc` is 32 bytes.
@@ -242,6 +254,8 @@ Use established libraries, not homegrown primitives.
 
 - Receipt contains exactly `{v:2,deployment_id,receipt_id,review_id,descriptor_hash,issuer_key_id,response_hash,accepted_at,receipt_key_id,signature}`.
 - Ed25519 signature transcript: `E('receipt-v2',deployment,receipt_id,review_id,descriptor_hash,issuer_key_id,response_hash,U64(accepted_at),receipt_key_id)`.
+- `accepted_at` is the UTC day start (00:00 UTC of the acceptance day) as a Unix-seconds decimal string; this is still receipt version 2 with the same transcript. Receipts issued earlier carry exact seconds and verify unchanged.
+- Opening and closing are enforced at exact server time, not at day granularity.
 - Exact spend retries return the original receipt; changed submissions for a spent token conflict.
 - Acceptance and receipt persistence are one transaction.
 - Only receipt version 2 is accepted.
@@ -257,7 +271,7 @@ Use established libraries, not homegrown primitives.
 - Reviewers verify the receipt and item ID before decryption and use only the signed acceptance time.
 - A failed receipt check makes that record invalid without
   blocking other records.
-- Receipt timestamps are server assertions, not trusted timestamps.
+- Receipt timestamps are server assertions, not trusted timestamps. The browser shows a UTC date; results and JSON/CSV exports round older exact-second values down to the day.
 - Receipts do not prove answer correctness, continued storage,
   completeness of results, or anonymity.
 
