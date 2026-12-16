@@ -121,6 +121,51 @@ test("issuance padding has fixed byte length, whitespace roundtrip, and fits req
   assert.equal(sealed.length, 4);
 });
 
+test("a maximum-size padded response with a maximum-length title fits the issuance pending object", async () => {
+  const fixtures = await import("../helpers/crypto-fixtures.js");
+  const { c, descriptor, descriptorBytes } = fixtures;
+  const max = c.DEFAULT_LIMITS.max_response_bytes;
+  // Fill the response to the limit: 16-byte tag plus JSON overhead is measured
+  // from a one-character answer.
+  const probe = await c.encryptResponse({
+    descriptorBytes,
+    descriptor,
+    answers: { q1: "a" },
+  });
+  assert.equal(probe.ciphertext.length, 4096);
+  const encrypted = await c.encryptResponse({
+    descriptorBytes,
+    descriptor,
+    answers: { q1: "a".repeat(max - 16 - 134 - 1) },
+  });
+  assert.equal(encrypted.ciphertext.length, max);
+  let plaintext;
+  const context = await service({
+    C: {
+      sealVaultObject: async (options) => {
+        plaintext = options.plaintext;
+        return { ciphertext: "opaque" };
+      },
+    },
+  });
+  const title = "é".repeat(150);
+  assert.equal(Buffer.byteLength(title), 300);
+  await context.service.sealIssuancePending({
+    ...pendingFixture(),
+    descriptor: b64(786432),
+    title,
+    encrypted: {
+      enc: Buffer.from(encrypted.enc).toString("base64url"),
+      ciphertext: Buffer.from(encrypted.ciphertext).toString("base64url"),
+    },
+  });
+  // The JSON is shorter than the fixed padded size, so padding is never cut.
+  assert.equal(plaintext.length, 1048576);
+  const json = new TextDecoder().decode(plaintext).trimEnd();
+  assert.ok(Buffer.byteLength(json) < 1048576);
+  assert.equal(JSON.parse(json).title, title);
+});
+
 test("compact recovery accepts historical ciphertext above reduced admission limits", async () => {
   const pending = pendingFixture();
   pending.encrypted.ciphertext = b64(524288);

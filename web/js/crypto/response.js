@@ -73,6 +73,14 @@ function validateAnswers(d, answers) {
     check(!q.required || !empty, "MISSING_ANSWER");
   }
 }
+// Ciphertext size buckets, including the 16-byte tag. The configured limit is
+// the last bucket and buckets above it are replaced by it.
+const RESPONSE_BUCKETS = [4096, 16384, 65536, 262144];
+function paddedSize(size, limit) {
+  return (
+    RESPONSE_BUCKETS.find((bucket) => bucket < limit && bucket >= size) ?? limit
+  );
+}
 export async function encryptResponse({
   descriptorBytes,
   descriptor,
@@ -99,6 +107,11 @@ export async function encryptResponse({
         size,
         limit,
       });
+    // Pad with trailing spaces (valid JSON whitespace) to a size bucket so the
+    // ciphertext length reveals only a coarse size class.
+    const target = paddedSize(size, limit);
+    const padded = new Uint8Array(target - 16).fill(0x20);
+    padded.set(plaintext);
     const publicKey = await suite.kem.deserializePublicKey(
       decode(descriptor.recipient_public_key, 32),
     );
@@ -108,7 +121,7 @@ export async function encryptResponse({
     });
     const ciphertext = new Uint8Array(
       await sender.seal(
-        plaintext,
+        padded,
         responseContext("response-aad", descriptor, state.bytes),
       ),
     );

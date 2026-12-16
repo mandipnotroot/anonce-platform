@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { suite } from "../../../web/js/crypto/config.js";
 import { CryptoError } from "../../../web/js/crypto/index.js";
 import {
   c,
@@ -11,6 +13,8 @@ import {
   descriptorSignature,
   descriptor,
   withQuestions,
+  deploymentId,
+  init,
 } from "../helpers/crypto-fixtures.js";
 
 test("HPKE roundtrip, ciphertext/enc/context tamper and answers validation", async () => {
@@ -180,4 +184,134 @@ test("RESPONSE_TOO_LARGE is exact at the limit, in UTF-8 bytes, and reports size
   assert.equal(multiOver.code, "RESPONSE_TOO_LARGE");
   assert.equal(multiOver.size - multiOver.limit, 1);
   assert.ok(multiOver instanceof CryptoError);
+});
+
+// Seal exactly as a client without padding would, directly with the suite.
+async function sealUnpadded(plaintext) {
+  const context = (label) =>
+    c.encodeContext(label, [
+      deploymentId,
+      c.fromBase64url(descriptor.review_id),
+      sha256(descriptorBytes),
+    ]);
+  const sender = await suite.createSenderContext({
+    recipientPublicKey: await suite.kem.deserializePublicKey(
+      c.fromBase64url(descriptor.recipient_public_key),
+    ),
+    info: context("response-hpke"),
+  });
+  return {
+    enc: new Uint8Array(sender.enc),
+    ciphertext: new Uint8Array(
+      await sender.seal(plaintext, context("response-aad")),
+    ),
+  };
+}
+
+const open = (sealed) =>
+  c.decryptResponse({
+    descriptorBytes,
+    descriptor,
+    recipientPrivateKey: recipient.privateKey,
+    ...sealed,
+  });
+const seal = (text) =>
+  c.encryptResponse({ descriptorBytes, descriptor, answers: { q1: text } });
+// Ciphertext size of an answer with no padding: JSON overhead + text + tag.
+const overhead = async () => {
+  const sealed = await sealUnpadded(
+    c.utf8(
+      JSON.stringify({
+        v: 1,
+        review_id: descriptor.review_id,
+        descriptor_hash: c.toBase64url(sha256(descriptorBytes)),
+        answers: { q1: "" },
+      }),
+    ),
+  );
+  return sealed.ciphertext.length;
+};
+
+test("responses written without padding still decrypt", async () => {
+  const sealed = await sealUnpadded(
+    c.utf8(
+      JSON.stringify({
+        v: 1,
+        review_id: descriptor.review_id,
+        descriptor_hash: c.toBase64url(sha256(descriptorBytes)),
+        answers: { q1: "unpadded" },
+      }),
+    ),
+  );
+  assert.ok(sealed.ciphertext.length < 4096);
+  assert.equal((await open(sealed)).answers.q1, "unpadded");
+});
+
+test("responses are padded with spaces to size buckets and round-trip", async () => {
+  const base = await overhead();
+  const buckets = [4096, 16384, 65536, 262144, 524288];
+  let previous = 0;
+  for (const bucket of buckets) {
+    const fit = bucket - base; // answer length that exactly fills the bucket
+    const exact = await seal("a".repeat(fit));
+    assert.equal(exact.ciphertext.length, bucket, `exact ${bucket}`);
+    assert.equal((await open(exact)).answers.q1, "a".repeat(fit));
+    if (bucket < 524288) {
+      const over = await seal("a".repeat(fit + 1));
+      assert.equal(
+        over.ciphertext.length,
+        buckets[buckets.indexOf(bucket) + 1],
+        `one over ${bucket}`,
+      );
+      assert.equal((await open(over)).answers.q1, "a".repeat(fit + 1));
+    }
+    // Shorter answers in the same bucket share its ciphertext length.
+    const shorter = await seal("a".repeat(Math.max(previous - base + 1, 1)));
+    assert.equal(shorter.ciphertext.length, bucket);
+    previous = bucket;
+  }
+  assert.equal((await seal("a")).ciphertext.length, 4096);
+  assert.equal(
+    (await seal("hi")).ciphertext.length,
+    (await seal("a longer answer, still small")).ciphertext.length,
+  );
+  await assert.rejects(seal("a".repeat(524288 - base + 1)), (e) => {
+    assert.equal(e.code, "RESPONSE_TOO_LARGE");
+    assert.equal(e.size, 524289);
+    assert.equal(e.limit, 524288);
+    return true;
+  });
+});
+
+test("padding never exceeds a configured limit and buckets above it collapse to it", async () => {
+  const base = await overhead();
+  try {
+    for (const limit of [1024, 4096, 20000, 262144]) {
+      await c.initCrypto({
+        ...init,
+        limits: { ...c.DEFAULT_LIMITS, max_response_bytes: limit },
+      });
+      const buckets = [4096, 16384, 65536, 262144].filter((b) => b < limit);
+      const expect = (size) =>
+        [...buckets, limit].find((bucket) => bucket >= size);
+      for (const size of [0, 1, 1023, 1024, 4096, 4097, 16384, 16385, 65536]) {
+        const text = Math.max(size - base, 1);
+        if (text + base > limit) continue;
+        const sealed = await seal("a".repeat(text));
+        assert.equal(sealed.ciphertext.length, expect(text + base));
+        assert.ok(sealed.ciphertext.length <= limit);
+        assert.equal((await open(sealed)).answers.q1.length, text);
+      }
+      const exact = await seal("a".repeat(limit - base));
+      assert.equal(exact.ciphertext.length, limit);
+      await assert.rejects(seal("a".repeat(limit - base + 1)), (e) => {
+        assert.equal(e.code, "RESPONSE_TOO_LARGE");
+        assert.equal(e.size, limit + 1);
+        assert.equal(e.limit, limit);
+        return true;
+      });
+    }
+  } finally {
+    await c.initCrypto(init);
+  }
 });
