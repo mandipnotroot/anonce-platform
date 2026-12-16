@@ -579,8 +579,9 @@ paths:
     parameters: [{ $ref: "#/components/parameters/Org" }]
     get:
       operationId: listMembers
-      summary: List up to 100 organization members
-      description: Approved owner/admin, full session. Includes member emails. Fixed first 100 by ID, next null; no after or limit support.
+      summary: List organization members, 100 per page
+      description: Approved owner/admin, full session. Includes member emails. Pages contain at most 100 members ordered by ID. next is the last returned ID to pass as after, or null when no more members exist. No limit parameter.
+      parameters: [{ $ref: "#/components/parameters/After" }]
       responses:
         "200":
           {
@@ -2407,7 +2408,10 @@ components:
                 maxItems: 100,
                 items: { $ref: "#/components/schemas/Member" },
               },
-            next: { type: "null" },
+            next:
+              {
+                oneOf: [{ $ref: "#/components/schemas/ID" }, { type: "null" }],
+              },
           },
       }
     ReviewList:

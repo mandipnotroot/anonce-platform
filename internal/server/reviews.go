@@ -704,6 +704,10 @@ func (s *Server) submissions(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, map[string]any{"id": receipt["receipt_id"], "enc": protocol.B64(enc), "ciphertext": protocol.B64(ct), "receipt": receipt})
 	}
+	if e = rows.Err(); e != nil {
+		fail(w, e)
+		return
+	}
 	write(w, 200, map[string]any{"items": items, "next": next})
 }
 

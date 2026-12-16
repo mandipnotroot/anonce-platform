@@ -18,20 +18,24 @@ import (
 )
 
 func format(n int64) string { return strconv.FormatInt(n, 10) }
-func (s *Server) memberships(r *http.Request, account string) []map[string]any {
+func (s *Server) memberships(r *http.Request, account string) ([]map[string]any, error) {
 	items := []map[string]any{}
 	rows, e := s.member.Query(r.Context(), "SELECT m.id,m.org_id,o.name,m.role,m.state,COALESCE(m.certificate,'') FROM member.memberships m JOIN member.orgs o ON o.id=m.org_id WHERE account_id=$1 ORDER BY m.id", account)
 	if e != nil {
-		return items
+		return nil, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id, org, name, role, status, cert string
-		if rows.Scan(&id, &org, &name, &role, &status, &cert) == nil {
-			items = append(items, map[string]any{"id": id, "membership_id": id, "org_id": org, "name": name, "role": role, "status": status, "state": status, "certificate": cert})
+		if e = rows.Scan(&id, &org, &name, &role, &status, &cert); e != nil {
+			return nil, e
 		}
+		items = append(items, map[string]any{"id": id, "membership_id": id, "org_id": org, "name": name, "role": role, "status": status, "state": status, "certificate": cert})
 	}
-	return items
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	return items, nil
 }
 func (s *Server) orgRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/member/orgs", func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +48,12 @@ func (s *Server) orgRoutes(m *http.ServeMux) {
 			fail(w, problem{403, "recovery_scope"})
 			return
 		}
-		write(w, 200, map[string]any{"items": s.memberships(r, a.Account), "next": nil})
+		items, e := s.memberships(r, a.Account)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		write(w, 200, map[string]any{"items": items, "next": nil})
 	})
 	m.HandleFunc("POST /api/member/orgs", s.createOrg)
 	m.HandleFunc("GET /api/member/orgs/{org}/members", s.listMembers)
@@ -200,22 +209,31 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	rows, e := s.member.Query(r.Context(), "SELECT m.id,m.account_id,a.email,m.role,m.state,COALESCE(m.certificate,'') FROM member.memberships m JOIN member.accounts a ON a.id=m.account_id WHERE m.org_id=$1 ORDER BY m.id LIMIT 100", r.PathValue("org"))
+	rows, e := s.member.Query(r.Context(), "SELECT m.id,m.account_id,a.email,m.role,m.state,COALESCE(m.certificate,'') FROM member.memberships m JOIN member.accounts a ON a.id=m.account_id WHERE m.org_id=$1 AND m.id>$2 ORDER BY m.id LIMIT 101", r.PathValue("org"), r.URL.Query().Get("after"))
 	if e != nil {
 		fail(w, e)
 		return
 	}
 	defer rows.Close()
 	items := []map[string]string{}
+	var next any
 	for rows.Next() {
 		var id, account, email, role, state, cert string
 		if e = rows.Scan(&id, &account, &email, &role, &state, &cert); e != nil {
 			fail(w, e)
 			return
 		}
+		if len(items) == 100 {
+			next = items[99]["id"]
+			break
+		}
 		items = append(items, map[string]string{"id": id, "account_id": account, "email": email, "role": role, "status": state, "state": state, "certificate": cert})
 	}
-	write(w, 200, map[string]any{"items": items, "next": nil})
+	if e = rows.Err(); e != nil {
+		fail(w, e)
+		return
+	}
+	write(w, 200, map[string]any{"items": items, "next": next})
 }
 func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 	var p struct {
