@@ -99,7 +99,8 @@ func TestIntegrationPublicationFrozenPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload["request_id"] = protocol.ID()
-	env := signed(t, s, h, u, "review-publication-start", payload, false)
+	// One envelope per request: a challenge is consumed by the first commit.
+	envs := []envelope{signed(t, s, h, u, "review-publication-start", payload, false), signed(t, s, h, u, "review-publication-start", payload, false)}
 	tx, err := s.member.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func TestIntegrationPublicationFrozenPages(t *testing.T) {
 	if _, err = tx.Exec(t.Context(), "UPDATE member.memberships SET state='revoked' WHERE id=$1", prefix+"001A"); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for _, env := range envs {
 		go func() { started <- request(h, "POST", path+"/publication", env, u) }()
 	}
 	if err = tx.Commit(t.Context()); err != nil {

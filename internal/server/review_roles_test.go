@@ -71,7 +71,9 @@ func TestIntegrationReviewCreationDemotion(t *testing.T) {
 	role := map[string]string{"request_id": protocol.ID(), "role": "respondent"}
 	result(t, request(h, "POST", members+"/"+member+"/role", signed(t, s, h, owner, "member-role", role, false), owner), 200)
 	result(t, request(h, "POST", path, staleEnv, reviewer), 403)
-	result(t, request(h, "POST", path, env, reviewer), 403)
+	// A cached creation is not replayable by a demoted member; use a fresh challenge so the
+	// denial cannot come from the already-consumed one.
+	result(t, request(h, "POST", path, signed(t, s, h, reviewer, "review-create", p, false), reviewer), 403)
 
 	// Exercise the transactional check directly so a preflight role check cannot
 	// mask an authorization regression before an idempotent result is returned.
