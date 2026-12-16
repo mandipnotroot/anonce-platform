@@ -108,7 +108,8 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	th := protocol.Hash(protocol.E("token", rid, kid, serial))
 	sh := protocol.Hash(protocol.E("submission", rid, kid, prepared, sig, enc, ct))
 	receiptID := protocol.Random(16)
-	now := uint64(time.Now().Unix())
+	// Day-granular acceptance time avoids a fine-grained timing label on receipts.
+	now := uint64(time.Now().UTC().Truncate(24 * time.Hour).Unix())
 	rh, e := protocol.ResponseHash(s.deployment, rid, dh, kid, enc, ct)
 	if e != nil {
 		fail(w, e)

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 type testUser struct {
@@ -320,6 +321,8 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 		t.Fatal(e)
 	}
 	sub := submission{id, d.Issuer, protocol.B64(prepared), protocol.B64(sig), protocol.B64(protocol.Random(32)), protocol.B64(protocol.Random(64))}
+	// A UTC midnight may pass while the test runs, so accept the day before submitting or the day at assertion.
+	dayBefore := time.Now().UTC().Truncate(24 * time.Hour).Unix()
 	for _, field := range []string{"enc", "ciphertext", "signature"} {
 		invalid := sub
 		switch field {
@@ -390,6 +393,9 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 		if err := protocol.VerifyReceipt(parsed, receiptPublicKey, expectedReceipt); err != nil {
 			t.Fatal(err)
 		}
+		if at, e := decimal(parsed.AcceptedAt); e != nil || at%86400 != 0 || (at != dayBefore && at != time.Now().UTC().Truncate(24*time.Hour).Unix()) {
+			t.Fatalf("accepted_at %q is not a 00:00 UTC day boundary around the submission: %v", parsed.AcceptedAt, e)
+		}
 		if receipt != "" && storedReceipt != parsed {
 			t.Fatal("signed receipt changed under concurrent retry")
 		}
@@ -407,7 +413,13 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	}
 	closeEnv := signed(t, s, h, u, "review-close", revisionRequest{protocol.ID(), "3"}, false)
 	result(t, request(h, "POST", path+"/close", closeEnv, u), 200)
-	result(t, request(h, "POST", "/api/anon/submissions", sub, nil), 200)
+	closedRetry, e := protocol.ParseReceipt(request(h, "POST", "/api/anon/submissions", sub, nil).Body.Bytes())
+	if e != nil || closedRetry != storedReceipt {
+		t.Fatalf("retry after close did not return the stored receipt: %v", e)
+	}
+	if e := protocol.VerifyReceipt(closedRetry, receiptPublicKey, expectedReceipt); e != nil {
+		t.Fatal(e)
+	}
 	assertAccepted("exact submission retry after close", 1)
 	sub.Ciphertext = protocol.B64(protocol.Random(64))
 	result(t, request(h, "POST", "/api/anon/submissions", sub, nil), 409)
