@@ -424,13 +424,36 @@ test("successful mutations report success without duplicating password inline fe
 });
 
 test("security copy stays concise and keeps network-correlation limit", () => {
+  const respond = sourceOf("views/respond.js");
   assert.match(
-    sourceOf("views/respond.js"),
+    respond,
+    /<details class="visibility"><summary>Who can see what\?<\/summary>/,
+  );
+  assert.match(
+    respond,
     /Your response is submitted without account credentials/,
   );
   assert.match(
-    sourceOf("views/respond.js"),
-    /cannot prevent network or timing correlation/,
+    respond,
+    /Review creator:<\/strong> sees your answers and the day they were accepted, not your name or email\. While the review is open they can read answers and see new ones arrive/,
+  );
+  assert.match(
+    respond,
+    /Server operator:<\/strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered\. They may also see network addresses and timing, which could be used to link you to a response/,
+  );
+  assert.match(
+    respond,
+    /Keep in mind:<\/strong> your writing style, personal details or being in a very small group can still identify you/,
+  );
+  assert.match(respond, /cannot prevent network or timing correlation/);
+  // Open-review, limit and the tip stay visible outside the closed details.
+  assert.match(
+    respond,
+    /<div class="alert"><p>You can respond only while the review is open and within its response limit\.<\/p><p>Do not include details that could identify you\.<\/p><\/div>\$\{VISIBILITY_HELP\}/,
+  );
+  assert.doesNotMatch(
+    respond,
+    /completely anonymous|fully anonymous|totally anonymous|guaranteed anonym|100% anonymous|cannot be identified/i,
   );
   assert.match(
     sourceOf("views/auth.js"),

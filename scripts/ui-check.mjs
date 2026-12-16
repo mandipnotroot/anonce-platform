@@ -1500,6 +1500,36 @@ try {
   });
   await page.getByRole("heading", { name: "Demo review" }).waitFor();
   await captures("response-form");
+  // "Who can see what?" starts closed, toggles from the keyboard, and shows a
+  // visible focus ring.
+  const visibility = page.locator("details.visibility");
+  const visibilitySummary = visibility.locator("summary");
+  assert.equal(await visibility.evaluate((el) => el.open), false);
+  await visibilitySummary.focus();
+  // Move by keyboard so the browser treats the focus as keyboard focus.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.tagName),
+    "SUMMARY",
+  );
+  assert.notEqual(
+    await visibilitySummary.evaluate((el) => getComputedStyle(el).outlineStyle),
+    "none",
+    "the summary shows a focus ring",
+  );
+  await page.keyboard.press("Enter");
+  assert.equal(await visibility.evaluate((el) => el.open), true);
+  await captures("response-form-visibility-open");
+  await page.keyboard.press("Space");
+  assert.equal(await visibility.evaluate((el) => el.open), false);
+  await page.keyboard.press("Space");
+  assert.equal(await visibility.evaluate((el) => el.open), true);
+  await page.getByText("Review creator:", { exact: true }).waitFor();
+  await page.getByText("Server operator:", { exact: true }).waitFor();
+  await page.getByText("Keep in mind:", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  assert.equal(await visibility.evaluate((el) => el.open), false);
   // An over-long answer is blocked inline, kept intact, and never cut.
   const longAnswer = "界".repeat(6001);
   await page.getByLabel("What should change?").fill(longAnswer);
@@ -1535,17 +1565,17 @@ try {
   );
   assert.equal(
     await page
-      .getByText("Acceptance time unavailable", { exact: true })
+      .getByText("Acceptance date unavailable", { exact: true })
       .count(),
     1,
-    "missing acceptance time should appear once without duplicated copy",
+    "missing acceptance date should appear once without duplicated copy",
   );
   assert.equal(
     await page
-      .getByText("Accepted Acceptance time unavailable", { exact: true })
+      .getByText("Accepted on Acceptance date unavailable", { exact: true })
       .count(),
     0,
-    "missing acceptance time should not duplicate Accepted label",
+    "missing acceptance date should not duplicate the Accepted on label",
   );
   await captures("receipt");
   await page.getByText("Receipt signature verified", { exact: true }).waitFor();
