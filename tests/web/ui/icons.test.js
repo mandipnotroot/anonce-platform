@@ -56,9 +56,9 @@ test("sprite symbols are the pinned lucide-static drawings in currentColor", () 
       "utf8",
     ),
   ).version;
-  assert.match(
-    sprite,
-    new RegExp(`lucide-static v${version.replace(/\./g, "\\.")} \\(ISC\\)`),
+  assert.ok(
+    sprite.includes(`lucide-static v${version} (ISC)`),
+    `sprite header must name lucide-static v${version}`,
   );
   assert.match(sprite, /licenses\/LUCIDE-LICENSE\.txt/);
   const normalize = (markup) =>
