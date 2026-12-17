@@ -24,8 +24,9 @@
 - Application baseline: `a64a103`, with the benchmark tooling added separately.
   No publication implementation or default rate-limit changes are used.
 - Environment: Linux x86-64, AMD Ryzen 9 7940HS exposed as 6 logical CPUs,
-  approximately 5.8 GiB host RAM, Chromium 159.0.8154.6, Node 26.13.1,
-  and the container limits below. PostgreSQL used `18.7-alpine3.24`.
+  approximately 5.8 GiB host RAM, Chromium 159.0.8154.6, Node 26.13.1
+  (the version used for this historical run; the repository now pins a newer
+  Node release), and the container limits below. PostgreSQL used `18.7-alpine3.24`.
 - Workload: one creator, unique valid synthetic recipient identities, and one
   short required text question. Sizes run sequentially in separate organizations
   on the same disposable deployment; the database is not reset between sizes.
@@ -100,6 +101,15 @@
    The default sizes are 1000, 10000, and 100000. To select a subset, set
    `ANONCE_BENCHMARK_SIZES=1000,10000`. The harness creates a new benchmark
    organization for each size and verifies exact envelope coverage afterward.
+
+   For each size, the harness runs the Go fixture test
+   `TestLivePublicationBenchmarkFixture` in a child process and sets
+   `ANONCE_LIVE_BENCHMARK_FIXTURE=1` for it; you do not set it for
+   `--run`. The test skips unless that variable is `1`, so a plain
+   `go test ./internal/server` never touches a benchmark database. The harness
+   treats a skipped or failed fixture as an error. Set the variable yourself
+   only when running that test directly, together with the other
+   `ANONCE_BENCHMARK_*` settings it reads.
 
 - The standalone configuration exposes only loopback HTTPS port 18443 and
   PostgreSQL port 15432. Run it standalone; do not merge it with `compose.yaml`

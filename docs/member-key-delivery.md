@@ -64,7 +64,7 @@ Membership vault plaintext:
 
 - Use bytewise canonical membership-ID string ordering and last-returned-ID cursors.
 - Process and upload one page at a time; reject duplicate or unordered IDs and repeated cursors.
-- Do not reuse the manager-only, capped organization member list.
+- Do not reuse the manager-only organization member list.
 
 - Browser verifies the certificate CA signature/profile, deployment, organization, membership ID, and encryption-key binding using its Ed25519 public key.
 - Bind the directory account ID too.
@@ -115,7 +115,7 @@ aad  = E('review-content-key-aad',  deployment_id, org_id, review_id, D, M, K)
 - Authenticated review get/list views return `content_key_envelope`: only caller's envelope, or `null` for drafts and later-approved members.
 - Check current approved membership.
 - Creator uses existing vault keys; others open their own envelope.
-- Missing or corrupt keys affect only that review, not the entire dashboard.
+- Missing or corrupt keys affect only that review, not the entire overview.
 
 ## Application and UI interface
 
@@ -127,7 +127,7 @@ aad  = E('review-content-key-aad',  deployment_id, org_id, review_id, D, M, K)
 - Derive completion only from encrypted local pending records with verified acceptance receipts.
 - Do not infer completion from issuance, quota exhaustion, or counters.
 - Do not upload completion state.
-- Use “Completed on this browser” and “No completion recorded here”; keep response actions available when more responses are allowed.
+- Use “You responded on this browser” and “No response from this browser yet”; keep response actions available when more responses are allowed.
 - Browser clearing or another browser can lose completion visibility.
 
 ## Limits and required evidence
@@ -139,7 +139,7 @@ aad  = E('review-content-key-aad',  deployment_id, org_id, review_id, D, M, K)
 - Network/timing correlation remains possible.
 - Server cannot prove an envelope contains the right key.
 
-Follow the [verification requirements](../CONTRIBUTING.md#verification-checks)
+Follow the [verification requirements](https://github.com/mandipnotroot/anonce-platform/blob/main/CONTRIBUTING.md#verification-checks)
 with these contract-specific cases:
 
 - Registration binding/input failures and vault mismatch.
@@ -165,7 +165,7 @@ with these contract-specific cases:
   estimates exclude network latency and throttling.
 - Use only disposable synthetic databases for PostgreSQL benchmarks. Database
   fixtures and role requirements follow the
-  [verification gates](../CONTRIBUTING.md#verification-checks).
+  [verification gates](https://github.com/mandipnotroot/anonce-platform/blob/main/CONTRIBUTING.md#verification-checks).
 - With `ANONCE_TEST_DATABASE_URL` pointing to such a database, run
   `go test ./internal/server -run '^$' -bench '^BenchmarkPublicationStorage$' -benchtime=1x -benchmem`.
   This measures snapshot freezing, bounded recipient queries, production envelope

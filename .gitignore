@@ -22,3 +22,6 @@ secrets/
 
 # Browser crypto build outputs (regenerated from pinned dependencies)
 /web/dist/
+
+# mdBook output
+/book/

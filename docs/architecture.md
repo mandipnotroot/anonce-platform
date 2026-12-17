@@ -2,7 +2,7 @@
 
 # Architecture and trust boundaries
 
-- See [protocol.md](protocol.md) for cryptographic formats, [openapi.yaml](openapi.yaml) for HTTP contracts, and [verification requirements](../CONTRIBUTING.md#verification-checks) for release checks.
+- See [protocol.md](protocol.md) for cryptographic formats, [openapi.yaml](openapi.yaml) for HTTP contracts, and [verification requirements](https://github.com/mandipnotroot/anonce-platform/blob/main/CONTRIBUTING.md#verification-checks) for release checks.
 
 ## Boundaries
 
@@ -13,57 +13,66 @@
 | Server signing keys | Separate protected-at-rest membership CA, per-review RSA blind issuer, and Ed25519 receipt keys. Keys are not interchangeable.                                                                                                                                    |
 | PostgreSQL          | Parameterized SQL and transactional state changes enforce quotas, replay protection, and idempotency. Database integrity remains a trust requirement.                                                                                                             |
 
-```mermaid
-sequenceDiagram
-accTitle: Review publication and response flow
-accDescr: Creator publishes encrypted review content and member HPKE key envelopes. A snapshot member verifies and decrypts content, encrypts answers, obtains a blind authorization through authenticated issuance, then submits without credentials. Browsers verify context-bound receipts before recording acceptance or decrypting results.
-    participant C as Creator browser
-    participant M as Snapshot member browser
-    participant S as Go service
-    participant D as PostgreSQL
-    Note over C,M: Memberships approved at snapshot start get content-key envelopes. Later approvals do not.
-    Note over C,S: Phase 1 — publication
-        C->>C: Encrypt title, description and questions<br/>Retain answer private key in creator vault
-        C->>S: Authenticated publication start: signed encrypted descriptor
-        S->>D: Freeze approved recipient snapshot
-        loop Frozen recipient pages
-            C->>S: Authenticated recipient page request
-            S-->>C: At most 100 authenticated recipient keys
-            C->>C: Verify recipient bindings and HPKE-seal content key per member
-            C->>S: Authenticated bounded envelope upload
-            S->>D: Bulk stage validated envelopes
-        end
-        C->>S: Authenticated finalize
-        S->>D: Atomically publish complete snapshot and descriptor
-    Note over M,S: Phase 2 — currently approved snapshot member access and issuance
-        M->>S: Authenticated review access
-        S-->>M: Encrypted content and caller's HPKE content-key envelope
-        M->>M: Verify descriptor, open envelope and decrypt content
-        Note over M: Browser-held X25519 key<br/>Envelope binds descriptor, member and key ID
-        M->>M: Encrypt answers to creator public key<br/>Prepare blind authorization
-        M->>S: Authenticated issuance request with encrypted pending state
-        S->>D: Atomically save pending state, reserve quota and cache signature
-        S-->>M: Blind signature
-    Note over M,S: Phase 3 — credential-free response and acceptance
-        M->>M: Unblind authorization
-        M->>S: Submission with credentials omitted: authorization and ciphertext
-        S->>D: Atomically store ciphertext, spend, and signed receipt
-        S-->>M: Signed acceptance receipt
-        M->>M: Verify receipt against trusted keys and submission context<br/>Save local acceptance
-    Note over C,S: Phase 4 — creator-only result decryption
-        C->>S: Authenticated creator result request
-        S-->>C: Encrypted answers and signed receipts
-        C->>C: Verify trusted receipt signature and item ID
-        C->>C: Match deployment, review, descriptor, issuer and response hashes
-        C->>C: Decrypt with creator-only answer private key
-    Note over S: Server sees access metadata and ciphertext lengths, not content or answers.
-    Note over M,S: Credential-free transport does not prevent network/timing correlation.
+```text
+Review publication and response flow
+
+Participants
+  C  Creator browser
+  M  Snapshot member browser
+  S  Go service
+  D  PostgreSQL
+
+Memberships approved at snapshot start get content-key envelopes.
+Later approvals do not.
+
+Phase 1 - publication
+  C: Encrypt title, description and questions.
+     Retain answer private key in creator vault.
+  C -> S: Authenticated publication start: signed encrypted descriptor
+  S -> D: Freeze approved recipient snapshot
+  Repeat for each frozen recipient page:
+    C -> S: Authenticated recipient page request
+    S -> C: At most 100 authenticated recipient keys
+    C: Verify recipient bindings and HPKE-seal content key per member
+    C -> S: Authenticated bounded envelope upload
+    S -> D: Bulk stage validated envelopes
+  C -> S: Authenticated finalize
+  S -> D: Atomically publish complete snapshot and descriptor
+
+Phase 2 - currently approved snapshot member access and issuance
+  M -> S: Authenticated review access
+  S -> M: Encrypted content and caller's HPKE content-key envelope
+  M: Verify descriptor, open envelope and decrypt content
+     (Browser-held X25519 key; envelope binds descriptor, member and key ID)
+  M: Encrypt answers to creator public key.
+     Prepare blind authorization.
+  M -> S: Authenticated issuance request with encrypted pending state
+  S -> D: Atomically save pending state, reserve quota and cache signature
+  S -> M: Blind signature
+
+Phase 3 - credential-free response and acceptance
+  M: Unblind authorization
+  M -> S: Submission with credentials omitted: authorization and ciphertext
+  S -> D: Atomically store ciphertext, spend, and signed receipt
+  S -> M: Signed acceptance receipt
+  M: Verify receipt against trusted keys and submission context.
+     Save local acceptance.
+
+Phase 4 - creator-only result decryption
+  C -> S: Authenticated creator result request
+  S -> C: Encrypted answers and signed receipts
+  C: Verify trusted receipt signature and item ID
+  C: Match deployment, review, descriptor, issuer and response hashes
+  C: Decrypt with creator-only answer private key
+
+Server sees access metadata and ciphertext lengths, not content or answers.
+Credential-free transport does not prevent network/timing correlation.
 ```
 
 - The browser encrypts review titles, descriptions, and complete questions before draft creation.
 - Signed descriptors contain encrypted content, not plaintext questions.
 - Publication snapshots all approved memberships and encrypts the content key separately to each account's independent X25519 encryption key.
-- Dashboard access unwraps only the caller's envelope; ordinary links contain no secret.
+- Overview access unwraps only the caller's envelope; ordinary links contain no secret.
 - Later approvals receive no historical envelopes.
 - The separate X25519 answer recipient private key stays in the creator's encrypted vault; content keys cannot decrypt answers.
 - Anonymous transport remains separate from authenticated issuance.
@@ -213,8 +222,8 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 - On anonymous routes, the proxy strips Cookie and Authorization; on every route it strips the identifying headers listed in [operations](operations.md#persistent-state-and-runtime-boundaries). The backend rejects Cookie/Authorization on anonymous routes rather than using them. The proxy itself still sees client addresses.
 - Logs, telemetry and errors must not recreate an identifying submission trail.
 
-- Dashboard completion derives only from locally encrypted records with verified acceptance receipts.
-- “No completion recorded here” does not mean no submission exists.
+- Overview completion state derives only from locally encrypted records with verified acceptance receipts.
+- “No response from this browser yet” does not mean no submission exists.
 - Another browser or cleared local state may show no completion.
 - There is no named completion API or join between issuance and submissions.
 
@@ -237,7 +246,7 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 
 ## Product limits
 
-- Organization lists have no cursor; member lists return at most 100 entries.
+- Organization lists have no cursor; member lists return at most 100 entries per page using `after`/`next`.
 - Review and submission lists return at most 50 entries per page using `after`,
   without a configurable `limit`.
 - Registration, credential changes, and deletion are not universally retry-cached; issuance and spend idempotency do not imply a global retry guarantee.

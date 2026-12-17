@@ -13,6 +13,11 @@
   pinned `lucide-static` package into one sprite, `web/assets/icons.svg`, whose
   header names the package, its version and the license. The license text ships
   in `web/assets/licenses/LUCIDE-LICENSE.txt`.
+- The GNU AGPLv3 logo, `docs/images/agplv3-logo.svg`, is by the Free Software
+  Foundation and is listed as public domain on
+  [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:AGPLv3_Logo.svg),
+  which also notes that it may be subject to trademark restrictions. It is an
+  unmodified copy and is not covered by this project's license.
 - Source package versions are pinned in `package-lock.json`.
 
 ## idb 8.0.4

@@ -12,3 +12,4 @@ coverage
 *.pem
 *.out
 /web/dist/
+/book/

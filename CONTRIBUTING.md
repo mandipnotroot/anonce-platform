@@ -18,7 +18,7 @@
    release than the `go.mod` minimum; use that patch release to match them.
 3. Run `make browser`, `make test`, and `make vet` for local checks;
    these do not start the application.
-4. Follow the [README quickstart](README.md#quickstart-disposable-local-https)
+4. Follow the [getting started quickstart](docs/getting-started.md#quickstart-disposable-local-https)
    to run a disposable local HTTPS environment.
 
 - Use only synthetic test data.
@@ -66,6 +66,24 @@ npm run format:check -- web/js/app/index.js docs/protocol.md
 - CI enforces Go formatting, but not a repository-wide Prettier baseline.
   Run explicit-file Prettier checks for your changes.
 - Formatting does not replace syntax validation, tests, or cryptographic verification.
+
+## Documentation site
+
+- The documentation in `docs/` is built with [mdBook](https://rust-lang.github.io/mdBook/) v0.5.4,
+  configured in `book.toml`; the page order is `docs/SUMMARY.md`.
+- Install that exact version from the
+  [official release](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4).
+  CI pins the same version and verifies its SHA-256 (see
+  [docs.yml](.github/workflows/docs.yml)); update both together.
+- Run `make docs` to build into `book/` (ignored by Git) and `make docs-serve` for a local preview.
+  The build must finish without warnings.
+- The [Docs workflow](.github/workflows/docs.yml) build runs on every pull
+  request, on pushes to `main` that change `docs/**`, `book.toml`, or the
+  workflow, and on manual dispatch. Only `main` deploys to GitHub Pages; pull
+  requests never deploy.
+- One-time repository setting: Settings, Pages, Source set to **GitHub Actions**.
+  Until it is enabled, the deploy job fails; the build job and pull request checks are unaffected.
+- The site URL is https://mandipnotroot.github.io/anonce-platform/.
 
 ## Pull requests
 
@@ -120,6 +138,7 @@ Required standards:
 | Browser modules and interoperability | `make browser`                                                   | Installs pinned dependencies, builds assets, and runs module and Go/browser crypto tests                                                                       |
 | Browser storage                      | `npm run test:storage`                                           | Requires Playwright Chromium; uses a disposable browser context and local origin for IndexedDB checks                                                          |
 | Mock browser UI                      | `node scripts/ui-check.mjs` and `node scripts/ui-responsive.mjs` | Requires Playwright Chromium; mocked APIs do not validate live backend authorization or accessibility conformance                                              |
+| Documentation site                   | `make docs`                                                      | Requires mdBook v0.5.4; must build without warnings, and does not check prose accuracy                                                                         |
 | Compose configuration                | `make compose-check`                                             | Requires configured variables; does not start services                                                                                                         |
 | Container build                      | `make build`                                                     | Builds images; does not validate deployment                                                                                                                    |
 | Live HTTPS browser E2E               | `npm run test:e2e`                                               | Set `ANONCE_E2E_ORIGIN` to an already-running disposable HTTPS deployment                                                                                      |

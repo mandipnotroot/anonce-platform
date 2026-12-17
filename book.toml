@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[book]
+title = "Anonce Documentation"
+src = "docs"
+language = "en"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+site-url = "/anonce-platform/"
+git-repository-url = "https://github.com/mandipnotroot/anonce-platform"
+edit-url-template = "https://github.com/mandipnotroot/anonce-platform/edit/main/{path}"
+
+[output.html.search]
+enable = true

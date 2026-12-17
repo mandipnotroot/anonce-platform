@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-.PHONY: fmt fmt-check test vet browser compose-check build
+.PHONY: fmt fmt-check test vet browser compose-check build docs docs-serve
 fmt:
 	@bash -eu -o pipefail -c 'git ls-files -z -- "*.go" | xargs -0 -r gofmt -w'
 fmt-check:
@@ -17,3 +17,7 @@ compose-check:
 	docker compose config --quiet
 build:
 	docker compose build
+docs:
+	mdbook build
+docs-serve:
+	mdbook serve

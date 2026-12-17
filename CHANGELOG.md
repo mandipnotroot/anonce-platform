@@ -9,6 +9,10 @@
 
 ### Added
 
+- An mdBook documentation site built from `docs/` (`book.toml`, `make docs`,
+  `make docs-serve`) and a GitHub Actions workflow that builds it on pull
+  requests and deploys it to GitHub Pages from `main`. The site is configured;
+  publishing requires the repository's Pages source to be set to GitHub Actions.
 - A confirmation dialog (title, consequence, specific action, Cancel, Escape,
   focus returned to the control) for closing a review, revoking a member and
   discarding an unsaved recovery phrase. The browser's `confirm()` is no longer
@@ -22,6 +26,9 @@
 
 ### Changed
 
+- The README was reworked as an open-source project overview, and the documents
+  in `docs/` were updated to the current behavior and organized into a book with
+  an introduction, getting started guide, HTTP API page and project page.
 - The interface was reworked for consistency. All icons come from one sprite
   and take the surrounding text color; each icon has one meaning, and the same
   action uses the same icon, label and button style on every screen. Pages use

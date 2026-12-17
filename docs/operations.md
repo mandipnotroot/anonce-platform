@@ -3,9 +3,9 @@
 # Operations
 
 For a complete local setup with Caddy-issued HTTPS, start with the
-[README quickstart](../README.md#quickstart-disposable-local-https). This page
+[quickstart](getting-started.md). This page
 covers configuration, public domains, troubleshooting, and optional backups.
-Use synthetic data; see [security limitations](../SECURITY.md#security-limitations).
+Use synthetic data; see [security limitations](https://github.com/mandipnotroot/anonce-platform/blob/main/SECURITY.md#security-limitations).
 
 | Prerequisite    | Contract                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -61,7 +61,7 @@ Use synthetic data; see [security limitations](../SECURITY.md#security-limitatio
 
 ### Configuration
 
-For local setup, the README generates `.env` with matching credentials. For
+For local setup, the [getting started guide](getting-started.md#quickstart-disposable-local-https) generates `.env` with matching credentials. For
 manual configuration, copy `.env.example` to `.env` and set the required values
 below. Use three distinct database passwords and URL-encode passwords in role
 URLs. Optional values may remain blank; keep the default init path unless you

@@ -287,5 +287,5 @@ Use established libraries, not homegrown primitives.
 
 ## Browser implementation references
 
-- [Browser cryptography](../web/js/crypto/index.js)
-- [Interoperability vectors and tests](../tests/web/crypto)
+- [Browser cryptography](https://github.com/mandipnotroot/anonce-platform/blob/main/web/js/crypto/index.js)
+- [Interoperability vectors and tests](https://github.com/mandipnotroot/anonce-platform/tree/main/tests/web/crypto)

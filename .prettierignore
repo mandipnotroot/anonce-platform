@@ -30,3 +30,6 @@ coverage.*
 *.key
 *.pem
 secrets/
+
+# mdBook output.
+/book/
