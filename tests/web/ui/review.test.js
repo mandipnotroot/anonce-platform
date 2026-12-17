@@ -2,9 +2,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { deferred, fakeButton, loadModule, sourceOf } from "./helpers.mjs";
+import {
+  deferred,
+  fakeButton,
+  loadModule,
+  markup,
+  sourceOf,
+} from "./helpers.mjs";
 
 const resultsGlobals = (extra = {}) => ({
+  ...markup,
   root: {},
   esc: String,
   say: String,
@@ -401,7 +408,7 @@ for (const [label, item, expected] of [
       "views/review-results.js",
       {
         real: ["format.js"],
-        globals: {},
+        globals: { ...markup },
       },
     );
     const html = renderResponseResults({ items: [item] }, "", {
@@ -440,11 +447,11 @@ for (const zone of [
 test("review setup renderers share fields and preserve create/edit values safely", async () => {
   const editor = await loadModule("views/review-editor.js", {
     real: ["format.js", "components/question-editor.js", "components/forms.js"],
-    globals: { api: { MAX_TITLE_BYTES: 300 }, root: {}, icon: () => "" },
+    globals: { ...markup, api: { MAX_TITLE_BYTES: 300 }, root: {} },
   });
   const forms = await loadModule("components/forms.js", {
     real: ["format.js"],
-    globals: { root: {} },
+    globals: { ...markup, root: {} },
   });
   const create = editor.reviewFields({
     descriptionLimit: 1200,
@@ -465,7 +472,15 @@ test("review setup renderers share fields and preserve create/edit values safely
   assert.match(create, /name="maxResponses" type="number" min="1" max="100"/);
   assert.match(create, /Leave blank to open when published/);
   assert.match(create, /Leave blank to stay open until you close it/);
-  assert.match(create, /id="questions"><\/div>/);
+  assert.match(create, /id="questions" class="stack"><\/div>/);
+  // The form is split into sections, each with one job.
+  for (const section of ["Basics", "Responses and schedule", "Questions"])
+    assert.match(
+      create,
+      new RegExp(
+        `<section class="card form-section">[\\s\\S]*?>${section}</h2>`,
+      ),
+    );
   const edit = editor.reviewFields({
     descriptionLimit: 1200,
     maxQuestionLabelBytes: 80,
@@ -483,12 +498,16 @@ test("review setup renderers share fields and preserve create/edit values safely
   assert.match(edit, /value="3"/);
   assert.match(
     edit,
-    /id="questions"><div class="question">[\s\S]*?data-max-bytes="80"[^>]*value="Existing"/,
+    /id="questions" class="stack"><div class="question">[\s\S]*?data-max-bytes="80"[^>]*value="Existing"/,
   );
-  assert.match(forms.formError(), /^<p class="form-error"><\/p>$/);
-  assert.match(
-    forms.formError(true),
-    /^<p class="form-error" role="alert"><\/p>$/,
+  // Every form reports a failed submit in one announced place.
+  assert.equal(
+    forms.formError(),
+    '<p class="form-error" data-form-error role="alert"></p>',
+  );
+  assert.equal(
+    forms.formError("review-status"),
+    '<p class="form-error" data-form-error role="alert" id="review-status"></p>',
   );
 });
 
@@ -498,6 +517,7 @@ function respondHarness(api, extra = {}) {
   const nodes = new Map();
   let submit;
   const globals = {
+    ...markup,
     api,
     frame: (...args) => frames.push(args),
     toast: (message) => notices.push(message),
@@ -506,9 +526,8 @@ function respondHarness(api, extra = {}) {
     head: (...args) => args.join(" "),
     emptyCard: (...args) => args.join(" "),
     errorCard: (...args) => args.join(" "),
-    button: () => "",
     formError: () => '<p class="form-error"></p>',
-    renderButtonIcons() {},
+    showFormError: () => {},
     receiptHTML: () => "receipt",
     bind(_selector, callback) {
       submit = async (fd) => callback(fd);
@@ -765,7 +784,7 @@ test("an over-long response shows a plain message, keeps the text, and clears on
 test("receipt notice shows the UTC acceptance date only and has no time promise", async () => {
   const { receiptHTML } = await loadModule("components/receipt.js", {
     real: ["format.js"],
-    globals: {},
+    globals: { ...markup },
   });
   const html = receiptHTML({ accepted_at: "1735689600" });
   assert.match(html, /Accepted on <time>2025-01-01<\/time>/);

@@ -6,51 +6,37 @@ import { fakeButton, loadModule, sourceOf } from "./helpers.mjs";
 const iconsSource = sourceOf("components/icons.js");
 const formsSource = sourceOf("components/forms.js");
 
-test("button icons are explicit and label changes never infer a fallback", async () => {
-  assert.doesNotMatch(
-    iconsSource,
-    /buttonIcons|pattern\.test\(control\.textContent\)/,
-  );
-  const insertions = [];
-  const unspecified = {
-    dataset: {},
-    textContent: "Copy",
-    querySelector: () => null,
-    insertAdjacentHTML: (...args) => insertions.push(args),
-  };
-  const explicit = {
-    dataset: { icon: "copy" },
-    textContent: "Something else",
-    querySelector: () => null,
-    insertAdjacentHTML: (...args) => insertions.push(args),
-  };
-  const existingIcon = { className: "icon" };
-  const preserved = {
-    dataset: {},
-    textContent: "Old label",
-    querySelector: () => existingIcon,
-    prepend(node) {
-      this.prepended = node;
-    },
-  };
-  const controls = [unspecified, explicit];
-  const { renderButtonIcons, setButtonText } = await loadModule(
-    "components/icons.js",
-    { globals: { root: {}, esc: String } },
-  );
-  renderButtonIcons({
-    querySelectorAll: () => controls.filter((control) => control.dataset.icon),
+test("labelled buttons carry a sprite icon and label changes leave it alone", async () => {
+  const icons = await loadModule("components/icons.js", {
+    real: ["format.js"],
   });
-  assert.deepEqual(insertions, [
-    [
-      "afterbegin",
-      '<img class="icon" src="./assets/icons/copy.svg" alt="" aria-hidden="true">',
-    ],
-  ]);
-  setButtonText(unspecified, "Please wait…");
-  assert.equal(insertions.length, 1, "text does not choose an icon");
-  setButtonText(preserved, "Loading…");
-  assert.equal(preserved.prepended, existingIcon);
+  const action = icons.actionButton(
+    "copy",
+    "Copy <phrase>",
+    'id="copy-it"',
+    "secondary small",
+  );
+  assert.match(
+    action,
+    /^<button class="button secondary small" type="button" id="copy-it"><svg class="icon" aria-hidden="true" focusable="false"><use href="\.\/assets\/icons\.svg#copy"><\/use><\/svg><span class="button-label">Copy &lt;phrase&gt;<\/span><\/button>$/,
+  );
+  assert.match(
+    icons.submitButton("save", "Save draft", "Saving…"),
+    /type="submit" data-busy="Saving…"><svg[^>]*><use href="[^"]*#save">/,
+  );
+  assert.match(
+    icons.linkButton("back", "Back", "orgs", "secondary"),
+    /^<a class="button secondary" href="#\/orgs">.*#arrow-left.*Back<\/span><\/a>$/,
+  );
+  assert.match(
+    icons.iconButton("dismiss", 'Say "no"'),
+    /aria-label="Say &quot;no&quot;" title="Say &quot;no&quot;"/,
+  );
+  assert.equal(icons.icon("not-a-meaning"), "", "unknown names draw nothing");
+  // Only the label span changes; the icon beside it stays in place.
+  const control = fakeButton("Copy");
+  icons.setButtonText(control, "Copying…");
+  assert.equal(control.label.textContent, "Copying…");
 });
 
 test("busy controls stay disabled until restored and ignore a replaced page", async () => {
@@ -74,27 +60,6 @@ test("busy controls stay disabled until restored and ignore a replaced page", as
   replaced.isConnected = false;
   restoreReplaced();
   assert.equal(replaced.disabled, true, "a detached control is left alone");
-});
-
-test("a broken icon image is hidden in place and other images are left alone", async () => {
-  class FakeImage {
-    constructor(classes) {
-      this.classList = {
-        contains: (name) => classes.includes(name),
-        add: (name) => classes.push(name),
-      };
-      this.classes = classes;
-    }
-  }
-  const { hideBrokenIcon } = await loadModule("components/icons.js", {
-    globals: { root: {}, esc: String, HTMLImageElement: FakeImage },
-  });
-  const icon = new FakeImage(["icon"]);
-  hideBrokenIcon({ target: icon });
-  assert.deepEqual(icon.classes, ["icon", "icon-failed"]);
-  const logo = new FakeImage(["brand-logo"]);
-  hideBrokenIcon({ target: logo });
-  assert.deepEqual(logo.classes, ["brand-logo"]);
 });
 
 test("toast notifications stack safely, cap at three, and dismiss independently", async () => {
@@ -168,6 +133,7 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
   };
   const { toast } = await loadModule("components/toast.js", {
     globals: {
+      icon: () => "",
       document,
       Date: { now: () => now },
       queueMicrotask: (callback) => callback(),
@@ -236,38 +202,63 @@ test("toast notifications stack safely, cap at three, and dismiss independently"
 });
 
 test("loading, error, and figure cards share one structure", async () => {
-  const cards = await loadModule("components/cards.js", {
-    real: ["components/icons.js"],
-    globals: {
-      root: {},
-      esc: (value) => String(value).replace(/</g, "&lt;"),
-    },
-  });
   const icons = await loadModule("components/icons.js", {
-    globals: { root: {}, esc: String },
+    real: ["format.js"],
+  });
+  const cards = await loadModule("components/cards.js", {
+    real: ["format.js"],
+    globals: { icon: icons.icon, retryButton: icons.retryButton },
   });
   const failed = cards.errorCard("Reviews unavailable", "Try again shortly.");
-  assert.match(failed, /triangle-alert/);
-  assert.match(failed, /<button[^>]*data-retry[^>]*data-icon="rotate-cw"/);
+  assert.match(failed, /#triangle-alert/);
+  assert.match(
+    failed,
+    /<button class="button secondary" type="button" data-retry><svg[^>]*><use href="[^"]*#rotate-cw">[\s\S]*Try again<\/span>/,
+  );
   assert.match(
     icons.retryButton('id="retry-responses"'),
-    /id="retry-responses"[^>]*data-icon="rotate-cw">Try again/,
+    /id="retry-responses"[\s\S]*#rotate-cw[\s\S]*Try again/,
   );
   assert.match(
     cards.loadingCard("Loading members…"),
     /role="status"[^>]*aria-busy="true"[\s\S]*Loading members…/,
   );
-  assert.match(cards.statCard("Accepted", "42"), /class="stat-value">42</);
   assert.match(
-    cards.statCard("Accepted", "Unavailable"),
-    /class="stat-value stat-text">Unavailable</,
+    cards.statCard("Accepted", "42", "success"),
+    /class="stat-value">42</,
   );
+  assert.match(
+    cards.statCard("Accepted", "Not counted yet", "success"),
+    /class="stat-value stat-text">Not counted yet</,
+  );
+  assert.match(
+    cards.callout("warning", "<strong>Careful.</strong>", 'role="status"'),
+    /^<div class="callout callout-warning" role="status"><svg[^>]*><use href="[^"]*#triangle-alert"><\/use><\/svg><div class="callout-body"><strong>Careful\.<\/strong><\/div><\/div>$/,
+  );
+});
+
+test("every status has its own icon and tone, and unknown ones stay neutral", async () => {
+  const icons = await loadModule("components/icons.js", {
+    real: ["format.js"],
+  });
+  const cards = await loadModule("components/cards.js", {
+    real: ["format.js"],
+    globals: { icon: icons.icon, retryButton: icons.retryButton },
+  });
+  const badge = (status) => cards.statusBadge(status);
+  assert.match(badge("closed"), /status-closed[\s\S]*#lock[\s\S]*Closed/);
+  assert.match(badge("draft"), /status-muted[\s\S]*#pencil[\s\S]*Draft/);
+  assert.match(badge("pending"), /status-warning[\s\S]*#clock[\s\S]*Pending/);
+  assert.match(badge("revoked"), /status-danger[\s\S]*#ban[\s\S]*Revoked/);
+  assert.match(badge("approved"), /status-positive[\s\S]*#circle-check/);
+  assert.match(badge("current"), /status-positive[\s\S]*Current/);
+  assert.match(badge("<odd>"), /#circle[\s\S]*&lt;odd&gt;/);
 });
 
 test("optional empty-state descriptions remain available", () => {
   assert.match(
     sourceOf("components/cards.js"),
-    /function emptyCard\(t, d, act = "", iconName = "inbox"\)[\s\S]*?d \? `<p>\$\{esc\(d\)\}<\/p>` : ""/,
+    /function emptyCard\(t, d, act = "", iconName = "info"\)[\s\S]*?d \? `<p>\$\{esc\(d\)\}<\/p>` : ""/,
   );
 });
 
@@ -341,10 +332,10 @@ test("field limits count UTF-8 bytes and review schedules must move forward", as
   assert.equal(hiddenText.container.hidden, true);
 });
 
-test("question removal uses the shared icon system and keeps an accessible name", () => {
+test("question removal is a labelled danger button that keeps an accessible name", () => {
   assert.match(
     sourceOf("components/question-editor.js"),
-    /data-remove aria-label="Remove question">\$\{icon\("trash-2"\)\}/,
+    /actionButton\(\s*"remove",\s*"Remove",\s*'data-remove aria-label="Remove question"',\s*"danger-outline small",?\s*\)/,
   );
 });
 
@@ -383,7 +374,11 @@ function frameHarness({ hash, lastFocused, focusInside }) {
       return null;
     },
   };
-  const document = { title: "", activeElement: focusInside ? inside : null };
+  const document = {
+    title: "",
+    activeElement: focusInside ? inside : null,
+    body: { classList: { toggle() {} } },
+  };
   const state = {
     session: null,
     currentOrg: null,
@@ -397,11 +392,11 @@ function frameHarness({ hash, lastFocused, focusInside }) {
     state,
     esc: String,
     icon: () => "",
+    linkButton: () => "",
     path: () => [],
     routeHash: () => hash,
     load() {},
     enhanceFields() {},
-    renderButtonIcons() {},
     api: { getSourceURL: () => "https://example.invalid/source" },
   };
   return { globals, heading, main, state, scrolls };
@@ -445,13 +440,16 @@ test("a same-route re-render keeps focus on the page heading when focus was insi
   assert.equal(navigated.scrolls.length, 1, "a new route scrolls to the top");
 });
 
-test("workspace navigation keeps complete accessible names and responsive app navigation", () => {
+test("workspace navigation keeps complete accessible names and links the organization", () => {
   const frameSource = sourceOf("components/frame.js");
   assert.match(
     frameSource,
-    /aria-label="Account and recovery"[^>]*>[\s\S]*?<span class="nav-item">[\s\S]*?<span class="nav-label"><span>Account<\/span><span class="nav-detail">&amp; recovery<\/span><\/span>/,
+    /label: 'Account<span class="nav-detail"> &amp; recovery<\/span>'[\s\S]*?name: "Account and recovery"/,
   );
   assert.match(frameSource, /aria-current="page"/);
-  assert.match(frameSource, /aria-label="Current organization:/);
+  assert.match(
+    frameSource,
+    /<a class="org-switch" href="#\/orgs" title="Switch organization" aria-label="Current organization: \$\{name\}\. Switch organization"/,
+  );
   assert.match(frameSource, /<nav class="nav" aria-label="Main">/);
 });

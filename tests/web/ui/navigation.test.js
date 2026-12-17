@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allSource, loadModule, plain, sourceOf } from "./helpers.mjs";
+import {
+  allSource,
+  deferred,
+  loadModule,
+  plain,
+  sourceOf,
+} from "./helpers.mjs";
 
 const routerSource = sourceOf("router.js");
 const navigationSource = sourceOf("navigation.js");
 const permissionsSource = sourceOf("permissions.js");
 
 function guardHarness({ confirm }) {
-  const listeners = {};
   let hash = "#/account";
-  let prompted = 0;
+  const dialogs = [];
   const state = { phrase: ["new", "phrase"], acknowledgedPhraseHash: hash };
   const globals = {
     state,
@@ -24,26 +29,22 @@ function guardHarness({ confirm }) {
         hash = value;
       },
     },
-    window: {
-      addEventListener(name, callback) {
-        listeners[name] = callback;
-      },
-      confirm() {
-        prompted++;
-        return confirm;
-      },
+    actionButton: () => "",
+    // The dialog answers with a promise the test settles itself.
+    confirmDialog(options) {
+      const answer = deferred();
+      dialogs.push({ options, answer });
+      if (confirm !== undefined) answer.resolve(confirm);
+      return answer.promise;
     },
   };
   return {
     state,
     globals,
-    listeners,
+    dialogs,
     setHash: (value) => (hash = value),
     get hash() {
       return hash;
-    },
-    get prompted() {
-      return prompted;
     },
   };
 }
@@ -60,10 +61,10 @@ test("cancelled route change preserves page and unsaved phrase; unload warns", a
   let loads = 0;
   navigation.registerLoader(() => loads++);
   h.setHash("#/overview");
-  navigation.onHashChange();
+  await navigation.onHashChange();
   assert.equal(h.hash, "#/account");
   assert.equal(h.state.phrase.length, 2);
-  assert.equal(h.prompted, 1);
+  assert.equal(h.dialogs.length, 1);
   assert.equal(loads, 0);
   const event = {
     preventDefault() {
@@ -74,6 +75,46 @@ test("cancelled route change preserves page and unsaved phrase; unload warns", a
   assert.equal(event.prevented, true);
   assert.equal(event.returnValue, "");
   assert.equal(loads, 0);
+});
+
+test("the phrase guard asks in a dialog that keeps every warning fact", async () => {
+  const h = guardHarness({ confirm: false });
+  const navigation = await loadModule("navigation.js", {
+    real: ["components/recovery-phrase.js"],
+    globals: { ...h.globals, toast() {}, esc: String },
+  });
+  navigation.registerLoader(() => {});
+  h.setHash("#/overview");
+  await navigation.onHashChange();
+  const { options } = h.dialogs[0];
+  assert.equal(options.tone, "danger");
+  assert.equal(options.confirmLabel, "Discard phrase");
+  assert.equal(options.cancelLabel, "Keep phrase visible");
+  assert.match(options.title, /without saving your recovery phrase/);
+  assert.match(
+    options.message,
+    /have not confirmed saving your new recovery phrase\. Discarding it without a saved copy may prevent account recovery\./,
+  );
+});
+
+test("while the dialog is open the phrase page stays in place and nothing loads", async () => {
+  const h = guardHarness({});
+  const navigation = await loadModule("navigation.js", {
+    real: ["components/recovery-phrase.js"],
+    globals: { ...h.globals, toast() {}, esc: String },
+  });
+  let loads = 0;
+  navigation.registerLoader(() => loads++);
+  h.setHash("#/overview");
+  const pending = navigation.onHashChange();
+  assert.equal(h.hash, "#/account", "the address is put back at once");
+  assert.equal(h.state.phrase.length, 2, "the phrase is kept until decided");
+  assert.equal(loads, 0);
+  h.dialogs[0].answer.resolve(true);
+  await pending;
+  assert.equal(h.state.phrase, null);
+  assert.equal(h.hash, "#/overview", "the chosen address is restored");
+  assert.equal(loads, 1);
 });
 
 test("confirmed route discard clears phrase and phrase-free unload stays quiet", async () => {
@@ -88,7 +129,7 @@ test("confirmed route discard clears phrase and phrase-free unload stays quiet",
   let loads = 0;
   navigation.registerLoader(() => loads++);
   h.setHash("#/overview");
-  navigation.onHashChange();
+  await navigation.onHashChange();
   assert.equal(h.state.phrase, null);
   assert.equal(h.hash, "#/overview");
   assert.equal(loads, 1);
@@ -104,13 +145,14 @@ test("confirmed route discard clears phrase and phrase-free unload stays quiet",
 test("main registers the window listeners and the first load, nothing else does", async () => {
   const listeners = [];
   let loads = 0;
+  let toggles = 0;
   let registered;
   await loadModule("../main.js", {
     globals: {
       window: {
         addEventListener: (...args) => listeners.push(args),
       },
-      hideBrokenIcon: () => {},
+      bindPasswordToggles: () => toggles++,
       warnBeforeUnload: () => {},
       onHashChange: () => {},
       registerLoader: (fn) => (registered = fn),
@@ -122,9 +164,9 @@ test("main registers the window listeners and the first load, nothing else does"
     [
       ["beforeunload", undefined],
       ["hashchange", undefined],
-      ["error", true],
     ],
   );
+  assert.equal(toggles, 1, "password toggles are bound once, on the root");
   assert.equal(loads, 1, "main starts the first load");
   assert.equal(typeof registered, "function");
   assert.doesNotMatch(
@@ -255,7 +297,10 @@ test("stale route loads cannot render, and recovery scope routes back to account
     );
   assert.equal(permissions.isPermissionError({ status: 403 }), true);
   assert.equal(permissions.isPermissionError({ code: "NETWORK_ERROR" }), false);
-  assert.match(routerSource, /button\(\s*"Account & recovery",\s*"account"/);
+  assert.match(
+    routerSource,
+    /linkButton\(\s*"account",\s*"Account & recovery",\s*"account"/,
+  );
   assert.match(sourceOf("views/overview.js"), /Organization access pending/);
 });
 

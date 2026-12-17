@@ -9,6 +9,11 @@
 
 ### Added
 
+- A confirmation dialog (title, consequence, specific action, Cancel, Escape,
+  focus returned to the control) for closing a review, revoking a member and
+  discarding an unsaved recovery phrase. The browser's `confirm()` is no longer
+  used; a recovery phrase on screen is still never dropped without a choice.
+- Show and hide controls on every password field.
 - Cursor pagination (100 per page, `after`/`next`) for the organization member
   list, and a "Load more members" control in the interface.
 - A "Who can see what?" section on the response page.
@@ -17,6 +22,29 @@
 
 ### Changed
 
+- The interface was reworked for consistency. All icons come from one sprite
+  and take the surrounding text color; each icon has one meaning, and the same
+  action uses the same icon, label and button style on every screen. Pages use
+  three content widths. The review form is split into Basics, Responses and
+  schedule, and Questions. Member lists are compact on small screens, with
+  visible Approve and Revoke labels. Plain words replace "Issued
+  authorizations", "Your reviews shown", "No completion recorded here" and
+  "Revision".
+- The current organization in the header is a link to the Organizations page,
+  where the current one has a badge and the others a Switch button; only one of
+  the add-member and invite forms is open at a time.
+- Failures of a form appear inside that form and are announced; notifications
+  are for outcomes that have no form. They sit along the bottom edge, above the
+  bottom navigation on small screens, so they never cover the header or main
+  navigation. They also take up room at the end of the page, and the window
+  scrolls focused controls clear of them and of the bottom navigation, for up to
+  three stacked notifications.
+- Headings, statistic labels and form section titles have no icons; section
+  titles, review tabs and the content they introduce are spaced the same way,
+  and separators between review details are spacing, so none is left at the end
+  of a line.
+- Stylesheets are consolidated by component with shared breakpoints and tokens;
+  the catch-all responsive stylesheet and icon filter tokens are gone.
 - Receipts record only the UTC day of acceptance (00:00 UTC, still receipt
   version 2). Opening and closing still use exact server time. Older receipts
   keep exact seconds and verify unchanged; the interface shows a UTC date, and
@@ -63,8 +91,6 @@
   their layout at narrow screen widths.
 - Apply reduced-motion handling where each animation and transition is
   defined instead of only as an override.
-- Keep a nested review question's padding one spacing step below its
-  surrounding card at both desktop and mobile widths.
 - Refresh the web interface: larger small text, clearer input borders, calmer
   secondary buttons, an opaque sticky header, evenly spaced mobile navigation,
   and empty states that explain the next step.
@@ -97,8 +123,9 @@
 - Explain review schedule and response-limit fields, limit responses per member
   to the protocol range of 1 to 100, and reject a closing time that is not
   after the opening time.
-- Show an unavailable total in muted text with a note that totals need every
-  review loaded, and give member email addresses the full row on narrow screens.
+- Show a total that cannot be added up yet as "Not counted yet" in muted text
+  with a note that totals need every review loaded, and give member email
+  addresses the full row on narrow screens.
 - Use the shared spacing, type, radius, layer, and touch-target tokens
   throughout the stylesheet, and merge duplicated rules. The header bar is a
   full-width element around a page-width column instead of a clipped shadow.
@@ -115,7 +142,7 @@
   the message asks for a manual copy. An invite response without a token now
   reports an error instead of showing a broken link.
 - Keep the focused skip link above the sticky header and mobile navigation.
-- Keep member role names fully visible in the members table at tablet widths.
+- Keep member role names fully visible in the member list at tablet widths.
 - Let browser setup be retried after a failure without reloading the page, and
   share one setup attempt between concurrent requests.
 - Explain publishing conflicts and recipient limits, and what to do next.
@@ -128,11 +155,8 @@
 - Document the `publication_conflict`, `recipient_set_conflict`, and
   `recipient_limit` responses and the organization name, prepared message, and
   registration object limits.
-- Hide an icon image that fails to load instead of leaving a broken-image
-  glyph, keeping its reserved space so surrounding button and label text
-  does not shift.
-- Remove a review question when its trash icon is clicked, not only the button
-  area around the icon.
+- Remove a review question when its Remove button is clicked on its icon or
+  its label, not only on the button's edge.
 - Save text questions that previously had choices instead of rejecting them.
 - Link labels and required markers for questions added after the page loads.
 - Stop offering "Close review" on closed reviews and "Save draft" on published

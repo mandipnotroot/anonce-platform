@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../../app/index.js";
-import { errorCard, statusBadge } from "../components/cards.js";
+import { callout, errorCard, statusBadge } from "../components/cards.js";
+import { confirmDialog } from "../components/dialog.js";
 import { frame, head, headWithBadge } from "../components/frame.js";
-import { button, lockControl, retryButton } from "../components/icons.js";
+import { formError, reportError } from "../components/forms.js";
+import {
+  actionButton,
+  linkButton,
+  lockControl,
+  retryButton,
+} from "../components/icons.js";
 import { toast } from "../components/toast.js";
 import { say } from "../format.js";
 import { go, load } from "../navigation.js";
@@ -36,8 +43,9 @@ async function fetchReview(id, isCurrent) {
       return false;
     }
     frame(
-      `${head("Review", "")}${errorCard("This review is unavailable", "Its content could not be loaded or decrypted. Try again, or go back to your overview.", `<div class="toolbar">${retryButton()}${button("Back to overview", "", "ghost")}</div>`)}`,
+      `${head("Review", "")}${errorCard("This review is unavailable", "Its content could not be loaded or decrypted. Try again, or go back to your overview.", `<div class="toolbar">${retryButton()}${linkButton("back", "Back to overview", "", "secondary")}</div>`)}`,
       "Review",
+      "form",
     );
     return false;
   }
@@ -68,12 +76,12 @@ function reviewHead(review, status, canManage) {
   const isOpen = status === "published" || status === "open";
   const action = canManage
     ? isDraft
-      ? '<button class="button" id="publish">Publish review</button>'
+      ? actionButton("publish", "Publish review", 'id="publish"')
       : isOpen
-        ? '<button class="button secondary" id="close">Close review</button>'
+        ? actionButton("close", "Close review", 'id="close"', "danger-outline")
         : ""
     : "";
-  return `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Revision " + review.revision : "Review", `<div class="toolbar">${action}</div>`)}${canManage && isDraft ? '<p class="member-help">Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.</p>' : ""}`;
+  return `${headWithBadge(review.title || "Untitled review", statusBadge(status), review.revision !== undefined ? "Version " + review.revision : "Review", action)}${formError("review-status")}`;
 }
 function reviewTabs(id, canManage, canReviewResponses, showResults) {
   return `<nav class="tabs" aria-label="Review sections">${canManage ? `<a href="#/review/${encodeURIComponent(id)}/edit" ${showResults ? "" : 'class="active" aria-current="page"'}>Questions</a>` : ""}${canReviewResponses ? `<a href="#/review/${encodeURIComponent(id)}/results" ${showResults ? 'class="active" aria-current="page"' : ""}>Responses</a>` : ""}</nav>`;
@@ -87,25 +95,35 @@ function reviewBody({
   limits,
 }) {
   if (showResults)
-    return `<div id="response-results" aria-live="polite" tabindex="-1">${renderResponseResults(results.result, results.error, review)}</div>`;
+    return `<div id="response-results" class="page-section" aria-live="polite" tabindex="-1">${renderResponseResults(results.result, results.error, review)}</div>`;
   if (!canManage) return "";
-  if (status === "draft") return draftEditorMarkup(limits, review);
-  return `<p class="member-help">Questions cannot be changed after a review is published.</p>${reviewPreview(review.title, review.description, review.questions || [])}`;
+  if (status === "draft")
+    return `${callout("info", "Publishing gives all currently approved organization members access to the questions. Members approved later need a future review.")}${draftEditorMarkup(limits, review)}`;
+  return `${callout("info", "Questions cannot be changed after a review is published.")}${reviewPreview(review.title, review.description, review.questions || [])}`;
 }
+// Failures of Publish and Close appear under the page heading, next to the
+// buttons that caused them.
+const statusArea = () => document.querySelector("#review-status");
+const clearStatus = () => statusArea().replaceChildren();
 function bindPublish(id, draftValues, savedDraftValues) {
   document
     .querySelector("#publish")
     ?.addEventListener("click", async (event) => {
       if (draftValues() !== savedDraftValues) {
-        toast("Save your draft first. Publishing uses the last saved version.");
+        reportError(
+          statusArea(),
+          "Save your draft first. Publishing uses the last saved version.",
+        );
         return;
       }
       if (!state.review.questions?.length) {
-        toast(
+        reportError(
+          statusArea(),
           "Add at least one question and save your draft before publishing.",
         );
         return;
       }
+      clearStatus();
       const unlock = lockControl(event.currentTarget, "Publishing…");
       try {
         await api.publishReview({
@@ -115,20 +133,25 @@ function bindPublish(id, draftValues, savedDraftValues) {
         toast("Review published.", "success");
         load();
       } catch (e) {
-        toast(say(e));
+        reportError(statusArea(), say(e));
         unlock();
       }
     });
 }
-function bindClose(id) {
+export function bindClose(id) {
   document.querySelector("#close")?.addEventListener("click", async (event) => {
-    if (
-      !confirm(
-        "Close this review? It will stop accepting new responses, and it cannot be reopened.",
-      )
-    )
-      return;
-    const unlock = lockControl(event.currentTarget, "Closing…");
+    const control = event.currentTarget;
+    const confirmed = await confirmDialog({
+      title: "Close this review?",
+      message:
+        "It will stop accepting new responses, and it cannot be reopened.",
+      confirmLabel: "Close review",
+      confirmIcon: "close",
+      tone: "danger",
+    });
+    if (!confirmed || !control.isConnected) return;
+    clearStatus();
+    const unlock = lockControl(control, "Closing…");
     try {
       await api.closeReview({
         reviewId: id,
@@ -137,7 +160,7 @@ function bindClose(id) {
       toast("Review closed.", "success");
       load();
     } catch (e) {
-      toast(say(e));
+      reportError(statusArea(), say(e));
       unlock();
     }
   });
@@ -173,8 +196,9 @@ export async function renderReview(id, tab, isCurrent) {
   if (!results || !isCurrent()) return;
   const showResults = tab === "results" && canReviewResponses;
   frame(
-    `${reviewHead(review, status, canManage)}${reviewTabs(id, canManage, canReviewResponses, showResults)}${reviewBody({ review, status, canManage, showResults, results, limits })}`,
+    `${reviewHead(review, status, canManage)}<div class="page-section">${reviewTabs(id, canManage, canReviewResponses, showResults)}${reviewBody({ review, status, canManage, showResults, results, limits })}</div>`,
     "Review",
+    "form",
   );
   const draftValues = bindDraftEditor(id, limits);
   const savedDraftValues = draftValues();

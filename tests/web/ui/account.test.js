@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allSource, fakeButton, loadModule, sourceOf } from "./helpers.mjs";
+import {
+  allSource,
+  fakeButton,
+  loadModule,
+  markup,
+  sourceOf,
+} from "./helpers.mjs";
 
 const accountSource = sourceOf("views/account.js");
 
@@ -170,7 +176,7 @@ test("rotation checks unsaved phrase before issuing credential mutation", () => 
   );
   assert.match(
     rotation,
-    /if \(state\.phrase && !protectRecoveryPhrase\(\)\) return;[\s\S]*?api\.rotateRecovery/,
+    /if \(state\.phrase && !\(await protectRecoveryPhrase\(\)\)\) return;[\s\S]*?api\.rotateRecovery/,
   );
   assert.match(
     rotation,
@@ -189,6 +195,7 @@ async function rotateHarness({ phrasePanel, signedIn = true }) {
   const checkbox = {};
   const account = await loadModule("views/account.js", {
     globals: {
+      ...markup,
       state,
       api: {
         rotateRecovery: async () => ({
@@ -200,7 +207,6 @@ async function rotateHarness({ phrasePanel, signedIn = true }) {
       protectRecoveryPhrase: () => true,
       recoveryPhrasePanel: (value, prefix) => `panel:${prefix}`,
       bindRecoveryPhraseTools: (value, prefix) => shown.push([value, prefix]),
-      renderButtonIcons() {},
       renderAuth: (mode) => authRenders.push(mode),
       toast: (message, type) => notices.push({ message, type }),
       go() {},
@@ -366,6 +372,8 @@ test("logout reports success or failure and restores button after failure", asyn
   phraseGuardAllows = true;
   logoutFails = true;
   const pending = logout();
+  // The control locks as soon as the phrase guard has answered.
+  await Promise.resolve();
   assert.equal(button.disabled, true);
   assert.equal(button.textContent, "Signing out…");
   await pending;
@@ -407,7 +415,7 @@ test("successful mutations report success without duplicating password inline fe
   );
   assert.match(
     sourceOf("views/review-detail.js"),
-    /catch \(e\) \{\s*toast\(say\(e\)\);\s*unlock\(\);/,
+    /catch \(e\) \{\s*reportError\(statusArea\(\), say\(e\)\);\s*unlock\(\);/,
   );
   assert.match(
     sourceOf("views/account.js"),
@@ -427,7 +435,7 @@ test("security copy stays concise and keeps network-correlation limit", () => {
   const respond = sourceOf("views/respond.js");
   assert.match(
     respond,
-    /<details class="visibility"><summary>Who can see what\?<\/summary>/,
+    /<details class="disclosure"><summary>[^`]*?<span>Who can see what\?<\/span>/,
   );
   assert.match(
     respond,
@@ -449,7 +457,7 @@ test("security copy stays concise and keeps network-correlation limit", () => {
   // Open-review, limit and the tip stay visible outside the closed details.
   assert.match(
     respond,
-    /<div class="alert"><p>You can respond only while the review is open and within its response limit\.<\/p><p>Do not include details that could identify you\.<\/p><\/div>\$\{VISIBILITY_HELP\}/,
+    /callout\("info", "<p>You can respond only while the review is open and within its response limit\.<\/p><p>Do not include details that could identify you\.<\/p>"\)\}\$\{VISIBILITY_HELP\}/,
   );
   assert.doesNotMatch(
     respond,

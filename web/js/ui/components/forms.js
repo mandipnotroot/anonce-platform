@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { root } from "../dom.js";
-import { say, utf8Length } from "../format.js";
+import { esc, say, utf8Length } from "../format.js";
 import { state } from "../state.js";
-import { setButtonText } from "./icons.js";
+import { ICONS, SPRITE_URL, icon, iconButton, setButtonText } from "./icons.js";
 import { toast } from "./toast.js";
 
 // Associate labels with controls and mark required fields. Also used for
@@ -32,22 +32,83 @@ export function enhanceFields(scope = root) {
     label.appendChild(accessibleMarker);
   });
 }
-// Keep a toggle's expanded state in sync with the form it shows or hides.
-export function bindDisclosure(toggleSelector, areaSelector) {
-  const toggle = document.querySelector(toggleSelector);
-  const area = document.querySelector(areaSelector);
-  if (!toggle || !area) return;
-  toggle.setAttribute("aria-controls", area.id);
-  toggle.setAttribute("aria-expanded", "false");
-  toggle.addEventListener("click", () => {
-    const opening = area.hidden;
-    area.hidden = !opening;
-    toggle.setAttribute("aria-expanded", String(opening));
-    if (opening) area.querySelector("input,select,textarea")?.focus();
-  });
+// Toggles that each show one panel. Opening a panel closes the others, so only
+// one form of a group is open at a time. Each toggle keeps aria-expanded in
+// sync with its panel.
+export function bindDisclosureGroup(pairs) {
+  const entries = pairs
+    .map(([toggleSelector, areaSelector]) => ({
+      toggle: document.querySelector(toggleSelector),
+      area: document.querySelector(areaSelector),
+    }))
+    .filter(({ toggle, area }) => toggle && area);
+  const show = (entry, visible) => {
+    entry.area.hidden = !visible;
+    entry.toggle.setAttribute("aria-expanded", String(visible));
+  };
+  for (const entry of entries) {
+    entry.toggle.setAttribute("aria-controls", entry.area.id);
+    show(entry, !entry.area.hidden);
+    entry.toggle.addEventListener("click", () => {
+      const opening = entry.area.hidden;
+      for (const other of entries) show(other, other === entry && opening);
+      if (opening) entry.area.querySelector("input,select,textarea")?.focus();
+    });
+  }
 }
-export function formError(roleAlert = false) {
-  return `<p class="form-error"${roleAlert ? ' role="alert"' : ""}></p>`;
+export function bindDisclosure(toggleSelector, areaSelector) {
+  bindDisclosureGroup([[toggleSelector, areaSelector]]);
+}
+// The place where a form reports a failed submit. It is announced as soon as
+// text is put in it.
+export function formError(id = "") {
+  return `<p class="form-error" data-form-error role="alert"${id ? ` id="${id}"` : ""}></p>`;
+}
+export function reportError(target, message) {
+  target.textContent = message;
+  target.scrollIntoView?.({ block: "nearest" });
+}
+export function showFormError(form, message) {
+  const target = form.querySelector("[data-form-error]");
+  // A form that has left the page cannot show it, so say it as a notification.
+  if (!target || !form.isConnected) {
+    toast(message);
+    return;
+  }
+  reportError(target, message);
+}
+// A select with its own caret: the sprite icon replaces the native arrow.
+export function selectControl(attributes, optionsHTML) {
+  return `<span class="select"><select ${attributes}>${optionsHTML}</select>${icon("expand")}</span>`;
+}
+// A password input with a control that shows or hides what was typed.
+export function passwordField({
+  id,
+  name,
+  label,
+  autocomplete,
+  minlength = 0,
+  help = "",
+}) {
+  return `<div class="field"><label for="${esc(id)}">${esc(label)}</label><div class="password-field"><input id="${esc(id)}" name="${esc(name)}" type="password" ${minlength ? `minlength="${minlength}" ` : ""}required autocomplete="${esc(autocomplete)}">${iconButton("preview", "Show password", "data-password-toggle")}</div>${help ? `<p class="help">${esc(help)}</p>` : ""}</div>`;
+}
+// One delegated listener on the app root covers every password field; the
+// root outlives page renders, so main.js binds it once.
+export function bindPasswordToggles(scope = root) {
+  scope.addEventListener("click", (event) => {
+    const toggle = event.target.closest?.("[data-password-toggle]");
+    if (!toggle) return;
+    const input = toggle.parentElement.querySelector("input");
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(reveal));
+    toggle
+      .querySelector("use")
+      .setAttribute(
+        "href",
+        `${SPRITE_URL}#${ICONS[reveal ? "hide" : "preview"]}`,
+      );
+  });
 }
 export function bind(form, fn) {
   document.querySelector(form)?.addEventListener("submit", async (e) => {
@@ -56,15 +117,16 @@ export function bind(form, fn) {
     if (state.busy) return;
     state.busy = true;
     let b = form.querySelector("[type=submit]");
+    form.querySelector("[data-form-error]")?.replaceChildren();
     if (b) {
       b.disabled = true;
-      b.dataset.old = b.textContent;
+      b.dataset.old = b.querySelector(".button-label")?.textContent ?? "";
       setButtonText(b, b.dataset.busy || "Please wait…");
     }
     try {
       await fn(new FormData(form), form);
     } catch (err) {
-      toast(say(err));
+      showFormError(form, say(err));
     } finally {
       state.busy = false;
       if (b) {

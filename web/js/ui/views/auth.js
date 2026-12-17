@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../../app/index.js";
 import { frame } from "../components/frame.js";
-import { bind, formError } from "../components/forms.js";
+import { callout } from "../components/cards.js";
+import { bind, formError, passwordField } from "../components/forms.js";
+import { actionButton, submitButton } from "../components/icons.js";
 import {
   bindRecoveryPhraseTools,
   recoveryPhrasePanel,
@@ -17,21 +19,34 @@ function authTitle(mode) {
       ? "Recover your account"
       : "Welcome back";
 }
+function emailField(placeholder = "") {
+  return `<div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"${placeholder ? ` placeholder="${placeholder}"` : ""}></div>`;
+}
 function authForm(mode) {
-  return mode === "recover"
-    ? `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"></div><div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div><div class="field"><label for="password">New password</label><input id="password" name="newPassword" type="password" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit" data-busy="Recovering…">Recover account</button></form>`
-    : `<form id="auth" class="form-card auth-inner-form"><div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="you@organization.org"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required autocomplete="${mode === "register" ? "new-password" : "current-password"}">${mode === "register" ? '<p class="help">At least 12 characters.</p>' : ""}</div>${formError()}<button class="button" type="submit" data-busy="${mode === "register" ? "Creating account…" : "Signing in…"}">${mode === "register" ? "Create account" : "Sign in"}</button></form>`;
+  if (mode === "recover")
+    return `<form id="auth" class="form">${emailField()}<div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div>${passwordField({ id: "password", name: "newPassword", label: "New password", autocomplete: "new-password", minlength: 12, help: "At least 12 characters." })}${formError()}${submitButton("recovery", "Recover account", "Recovering…", "button-block")}</form>`;
+  const registering = mode === "register";
+  return `<form id="auth" class="form">${emailField("you@organization.org")}${passwordField({ id: "password", name: "password", label: "Password", autocomplete: registering ? "new-password" : "current-password", minlength: 12, help: registering ? "At least 12 characters." : "" })}${formError()}${
+    registering
+      ? submitButton(
+          "addPerson",
+          "Create account",
+          "Creating account…",
+          "button-block",
+        )
+      : submitButton("signIn", "Sign in", "Signing in…", "button-block")
+  }</form>`;
 }
 function authGuidance(mode, intent) {
   return intent === "respond"
-    ? "<p>Sign in to continue to this response form.</p>"
+    ? '<p class="subtitle">Sign in to continue to this response form.</p>'
     : intent === "invite"
-      ? "<p>Sign in to accept your invitation.</p>"
+      ? '<p class="subtitle">Sign in to accept your invitation.</p>'
       : mode === "register"
-        ? "<p>Next, you will save a 12-word recovery phrase. You need it if you forget your password.</p>"
+        ? '<p class="subtitle">Next, you will save a 12-word recovery phrase. You need it if you forget your password.</p>'
         : mode === "recover"
-          ? "<p>Use your 12-word phrase to set a new password. You will then get a new phrase to save.</p>"
-          : "<p>Sign in to your account.</p>";
+          ? '<p class="subtitle">Use your 12-word phrase to set a new password. You will then get a new phrase to save.</p>'
+          : '<p class="subtitle">Sign in to your account.</p>';
 }
 function authAlternatives(mode) {
   return mode === "register"
@@ -41,7 +56,7 @@ function authAlternatives(mode) {
       : `<p class="help">New to Anonce? <a href="${authHref("register")}">Create an account</a></p><p class="help">Forgot your password? <a href="${authHref("recover")}">Recover your account</a></p>`;
 }
 function phraseCard(words) {
-  return `<p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1><p>Write these 12 words down somewhere private. You cannot view them again, and you need them if you forget your password.</p><div class="alert"><strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.</div>${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label><button id="continue" class="button" disabled>Continue to Anonce</button>`;
+  return `<div><p class="eyebrow">Save this once</p><h1>Your recovery phrase</h1></div><p>Write these 12 words down somewhere private. You cannot view them again, and you need them if you forget your password.</p>${callout("warning", "<strong>Keep it secret.</strong> Anyone with this phrase may recover your account. Downloaded copies are sensitive credentials.")}${recoveryPhrasePanel(words)}<label class="check"><input id="saved" type="checkbox"> I saved my 12-word phrase somewhere safe.</label>${actionButton("continue", "Continue to Anonce", 'id="continue" disabled', "button-block")}`;
 }
 function bindPhraseCard(words) {
   bindRecoveryPhraseTools(words);
@@ -96,8 +111,9 @@ export function renderAuth(mode, intent = "") {
   const words = state.phrase;
   const title = authTitle(mode);
   frame(
-    `<div class="auth-wrap"><section class="card auth-card">${words ? phraseCard(words) : `<h1>${title}</h1>${authGuidance(mode, intent)}${authForm(mode)}<div class="divider"></div><div class="auth-links">${authAlternatives(mode)}</div>`}</section></div>`,
+    `<section class="card card-stack">${words ? phraseCard(words) : `<div><h1>${title}</h1>${authGuidance(mode, intent)}</div>${authForm(mode)}<div class="divider"></div><div class="auth-links">${authAlternatives(mode)}</div>`}</section>`,
     words ? "Save your recovery phrase" : mode === "login" ? "Sign in" : title,
+    "narrow",
   );
   if (words) {
     bindPhraseCard(words);

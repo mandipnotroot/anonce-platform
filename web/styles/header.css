@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Shared header and navigation */
+/* Header: brand, current organization, main navigation and account */
 .site-header {
   position: sticky;
   top: 0;
@@ -8,16 +8,19 @@
   background: var(--paper);
 }
 .site-header-inner {
-  display: flex;
+  display: grid;
   width: min(100%, var(--page-max));
-  min-height: 72px;
+  min-height: var(--header-height);
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "brand switch nav account";
   align-items: center;
-  gap: var(--space-5);
+  column-gap: var(--space-5);
   margin: 0 auto;
   padding-inline: var(--page-gutter);
 }
 .brand {
   display: inline-flex;
+  grid-area: brand;
   align-items: center;
   text-decoration: none;
 }
@@ -29,55 +32,92 @@
   width: 112px;
   height: auto;
 }
-.workspace-label {
+.header-account {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: fit-content;
   min-width: 0;
-  max-width: 240px;
+  max-width: 15rem;
+  grid-area: account;
+  align-items: center;
+  justify-self: end;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+.header-account .button {
+  white-space: nowrap;
+}
+.header-account > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The current organization is a link to the Organizations page, where it can
+   be switched. */
+.org-switch {
+  display: flex;
+  min-width: 0;
+  max-width: 18rem;
+  grid-area: switch;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target-size);
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-control);
   background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
 }
-.workspace-label .workspace-icon {
+.org-switch:hover,
+.org-switch[aria-current="page"] {
+  border-color: var(--blue);
+  background: var(--tint);
+}
+.org-switch-mark {
   display: grid;
-  width: 28px;
-  height: 28px;
+  width: 2.25rem;
+  height: 2.25rem;
   flex: none;
   place-items: center;
   border-radius: calc(var(--radius-control) - var(--space-1));
   background: var(--tint);
+  color: var(--blue);
 }
-.workspace-label .workspace-icon .icon {
-  width: 16px;
-  height: 16px;
-}
-.workspace-label strong {
-  display: block;
+.org-switch-text {
+  display: grid;
   min-width: 0;
+  line-height: 1.25;
+}
+.org-switch-label {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.org-switch-name {
   overflow: hidden;
-  color: var(--ink);
-  font-size: var(--text-small);
+  font-size: var(--text-label);
+  font-weight: 620;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.org-switch > .icon {
+  margin-left: auto;
+  color: var(--muted);
+}
+
 .nav {
   display: flex;
+  grid-area: nav;
   align-items: center;
+  justify-self: center;
   gap: var(--space-1);
   padding: var(--space-1);
 }
-.site-header .nav {
-  flex: 1;
-  justify-content: center;
-}
 .nav a {
   display: flex;
+  min-height: var(--target-size);
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--target-size);
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
   color: var(--ink);
@@ -93,36 +133,6 @@
   background: var(--tint);
   color: var(--blue);
 }
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.nav-label {
-  white-space: nowrap;
-}
-.nav-label span + span::before {
-  content: " ";
-}
-.header-account {
-  min-width: 0;
-  max-width: 240px;
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-  color: var(--muted);
-  font-size: var(--text-label);
-}
-.header-account a {
-  display: inline-flex;
-  min-height: var(--target-size);
-  align-items: center;
-  color: var(--blue);
-  font-weight: 600;
-  text-decoration: none;
-}
 .skip-link {
   position: fixed;
   top: var(--space-2);
@@ -136,4 +146,76 @@
 }
 .skip-link:focus {
   transform: translateY(0);
+}
+
+/* Medium windows: the navigation moves to its own row. */
+@media (max-width: 900px) {
+  .site-header-inner {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand switch account"
+      "nav nav nav";
+    column-gap: var(--space-3);
+    padding-block: var(--space-3);
+  }
+  .org-switch {
+    justify-self: start;
+  }
+}
+
+/* Compact windows: the header scrolls away, the organization fills its own
+   row and the navigation becomes a bottom bar. */
+@media (max-width: 640px) {
+  .site-header {
+    position: static;
+    border-bottom: 0;
+    background: none;
+  }
+  .site-header-inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand account";
+  }
+  .site-header-inner.has-switch {
+    grid-template-areas:
+      "brand account"
+      "switch switch";
+  }
+  .org-switch {
+    max-width: none;
+    margin-top: var(--space-3);
+    justify-self: stretch;
+  }
+  .header-account {
+    max-width: 45vw;
+  }
+  .nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--layer-nav);
+    display: grid;
+    height: var(--nav-clearance);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    justify-self: stretch;
+    gap: var(--space-2);
+    padding: 0 var(--space-3) env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 -4px 20px #172a3a12;
+  }
+  .nav a {
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    font-size: var(--text-xs);
+  }
+  .nav a:focus-visible {
+    outline-offset: -3px;
+  }
+  .nav-detail {
+    display: none;
+  }
 }

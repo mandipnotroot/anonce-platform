@@ -2,7 +2,7 @@
 import * as api from "../app/index.js";
 import { emptyCard } from "./components/cards.js";
 import { frame, head } from "./components/frame.js";
-import { button } from "./components/icons.js";
+import { linkButton } from "./components/icons.js";
 import { say } from "./format.js";
 import {
   hasUnsupportedResponseRoute,
@@ -32,10 +32,11 @@ function renderUnsupportedResponse() {
     `${head("Respond", "")}${emptyCard(
       "Unsupported response link",
       "Open this review from your signed-in overview instead.",
-      button("Back to overview", ""),
-      "triangle-alert",
+      linkButton("back", "Back to overview", ""),
+      "warning",
     )}`,
     "Respond",
+    "form",
   );
 }
 function renderRecoveryScope() {
@@ -43,10 +44,11 @@ function renderRecoveryScope() {
     `${head("Finish recovery", "")}${emptyCard(
       "Organizations are unavailable",
       "Your account is in recovery mode. Open Account & recovery to finish recovery.",
-      button("Account & recovery", "account"),
-      "triangle-alert",
+      linkButton("account", "Account & recovery", "account"),
+      "warning",
     )}`,
     "Finish recovery",
+    "form",
   );
 }
 // Sign-in, registration and recovery links may carry a destination.

@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Actions and data summaries */
+/* Actions: buttons, icon buttons, toolbars and disclosures */
+
+/* Variants: primary (default), secondary, ghost, danger (confirming a
+   destructive action) and danger-outline (starting one). Each variant sets the
+   same properties, so :disabled below can override any of them. */
 .button {
   display: inline-flex;
   min-height: var(--target-size);
@@ -12,13 +16,15 @@
   background: var(--blue);
   color: var(--button-ink);
   font-weight: 620;
-  box-shadow: 0 2px 5px color-mix(in srgb, var(--blue) 17%, transparent);
+  line-height: 1.25;
+  text-align: center;
   text-decoration: none;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--blue) 17%, transparent);
   cursor: pointer;
 }
-.button:hover {
-  background: var(--blue-hover);
+.button:hover:not(:disabled) {
   border-color: var(--blue-hover);
+  background: var(--blue-hover);
 }
 .button.secondary {
   border-color: var(--control-line);
@@ -26,9 +32,14 @@
   color: var(--ink);
   box-shadow: none;
 }
-.button.secondary:hover {
+.button.secondary:hover:not(:disabled) {
   border-color: var(--blue);
   background: var(--tint);
+}
+.button[aria-expanded="true"] {
+  border-color: var(--blue);
+  background: var(--tint);
+  color: var(--blue);
 }
 .button.ghost {
   border-color: transparent;
@@ -36,163 +47,138 @@
   color: var(--ink);
   box-shadow: none;
 }
-.button.ghost:hover {
+.button.ghost:hover:not(:disabled) {
   border-color: var(--line);
   background: var(--soft);
+}
+.button.danger {
+  border-color: var(--danger-solid);
+  background: var(--danger-solid);
+  color: var(--danger-solid-ink);
+  box-shadow: none;
+}
+.button.danger:hover:not(:disabled) {
+  border-color: var(--danger-solid-hover);
+  background: var(--danger-solid-hover);
+}
+.button.danger-outline {
+  border-color: var(--status-danger-line);
+  background: var(--button-secondary);
+  color: var(--danger);
+  box-shadow: none;
+}
+.button.danger-outline:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--status-danger-bg);
 }
 .button.small {
+  --icon-size: var(--icon-size-small);
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-small);
-}
-.button.secondary:disabled:hover {
-  border-color: var(--line);
-  background: var(--soft);
 }
 .button:disabled {
   border-color: var(--line);
   background: var(--soft);
   color: var(--muted);
   box-shadow: none;
-  opacity: 1;
   cursor: not-allowed;
-}
-.button .icon {
-  width: 16px;
-  height: 16px;
-  filter: var(--button-icon-filter);
-}
-.button.secondary .icon,
-.button.ghost .icon,
-.button:disabled .icon {
-  filter: var(--secondary-icon-filter);
 }
 .button:focus-visible {
   outline-offset: 3px;
 }
-.icon-btn {
+.button-block {
+  width: 100%;
+}
+
+/* Icon-only controls are limited to meanings that are unmistakable (dismiss,
+   show or hide a password) and always carry an accessible name and tooltip. */
+.icon-button {
   display: inline-grid;
   width: var(--target-size);
   height: var(--target-size);
   flex: none;
   place-items: center;
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--ink);
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
 }
-.icon-btn:hover {
-  border-color: var(--blue);
-  background: var(--button-secondary);
-}
-.icon-btn:disabled {
-  color: var(--muted);
+.icon-button:hover {
+  border-color: var(--line);
   background: var(--soft);
-  cursor: not-allowed;
+  color: var(--ink);
 }
-.icon-btn .icon {
-  width: 16px;
-  height: 16px;
+.icon-button[aria-pressed="true"] {
+  color: var(--blue);
 }
-.danger-icon {
-  color: var(--danger);
-}
-.danger-icon .icon {
-  filter: var(--danger-icon-filter);
-}
-.danger-icon:hover {
-  border-color: var(--danger);
-  background: var(--status-danger-bg);
-}
+
+/* Action groups: the primary action comes first in reading order. */
 .toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   flex-wrap: wrap;
+  gap: var(--space-3);
 }
 .load-more {
-  margin-top: var(--space-3);
+  align-self: flex-start;
 }
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin-bottom: var(--space-4);
-}
-.stat-grid > .stat {
-  margin-bottom: 0;
-}
-.stat {
-  min-width: 0;
-  padding: var(--space-5);
-}
-.stat-label {
-  color: var(--muted);
-  font-size: var(--text-small);
-}
-.stat-value {
-  margin-top: var(--space-1);
-  font-size: 28px;
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-/* Words such as "Unavailable" are text, not figures, and must not break. */
-.stat-value.stat-text {
-  color: var(--muted);
-  font-size: var(--text-title);
-  font-weight: 600;
-  letter-spacing: 0;
-  overflow-wrap: normal;
-}
-.stat-note {
-  margin: 0 0 var(--space-4);
-  color: var(--muted);
-  font-size: var(--text-small);
-}
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: fit-content;
-  vertical-align: middle;
-  padding: var(--space-1) var(--space-2);
+
+/* A disclosure shows an icon, its question and a chevron that turns when open. */
+.disclosure {
   border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: var(--text-xs);
-  font-weight: 650;
-  line-height: 1.35;
-  white-space: nowrap;
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
-.status-badge .icon {
-  width: 14px;
-  height: 14px;
-  filter: var(--secondary-icon-filter);
+.disclosure summary {
+  display: flex;
+  min-height: var(--target-size);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
 }
-.status-positive {
-  color: var(--status-positive-ink);
-  background: var(--status-positive-bg);
-  border-color: var(--status-positive-line);
+.disclosure summary::-webkit-details-marker {
+  display: none;
 }
-.status-closed {
-  color: var(--status-closed-ink);
-  background: var(--status-closed-bg);
-  border-color: var(--status-closed-line);
+.disclosure summary:hover {
+  background: var(--tint);
 }
-.status-warning {
-  color: var(--status-warning-ink);
-  background: var(--status-warning-bg);
-  border-color: var(--status-warning-line);
+.disclosure summary:focus-visible {
+  outline-offset: -3px;
 }
-.status-muted {
+.disclosure-lead {
+  color: var(--blue);
+}
+.disclosure-chevron {
+  margin-left: auto;
   color: var(--muted);
-  background: var(--soft);
-  border-color: var(--status-neutral-line);
 }
-.status-danger {
-  color: var(--status-danger-ink);
-  background: var(--status-danger-bg);
-  border-color: var(--status-danger-line);
+.disclosure[open] .disclosure-chevron {
+  transform: rotate(180deg);
+}
+.disclosure-body {
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  font-size: var(--text-small);
+  line-height: 1.55;
+}
+.disclosure-body p {
+  margin: 0 0 var(--space-3);
+}
+.disclosure-body ul {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.disclosure-body li + li {
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .toolbar > .button {
+    flex: 1 1 auto;
+  }
 }

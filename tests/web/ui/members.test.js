@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deferred, loadModule, plain, sourceOf } from "./helpers.mjs";
+import { deferred, loadModule, markup, plain, sourceOf } from "./helpers.mjs";
 
 const membersSource = sourceOf("views/members.js");
 const CONTROL = "[data-role],[data-approve],[data-revoke]";
@@ -101,7 +101,9 @@ function pageHarness({ members, listMembers, hash = "/orgs" }) {
     },
     toast: (message, type = "error") => notices.push({ message, type }),
     lockControl: () => () => unlocks.push(true),
-    renderButtonIcons() {},
+    actionButton: markup.actionButton,
+    selectControl: (attributes, options) =>
+      `<select ${attributes}>${options}</select>`,
     icon: () => "",
     esc: String,
     say: String,
@@ -111,7 +113,7 @@ function pageHarness({ members, listMembers, hash = "/orgs" }) {
     loadingCard: () => "loading",
     retryButton: () => "retry",
     protectRecoveryPhrase: () => true,
-    confirm: () => true,
+    confirmDialog: async () => true,
   };
   return {
     box,
@@ -353,11 +355,71 @@ test("focus returns to the same member's control after the list reloads", async 
 test("the member list loads more pages with the review pattern and classes", () => {
   assert.match(
     membersSource,
-    /class="button secondary load-more" id="load-more-members">Load more members</,
+    /actionButton\(\s*"loadMore",\s*"Load more members",\s*'id="load-more-members"',\s*"secondary load-more",?\s*\)/,
   );
   assert.match(membersSource, /lockControl\(button, "Loading…"\)/);
   assert.match(
     sourceOf("views/organizations.js"),
     /id="members-heading" class="section-title" tabindex="-1"/,
   );
+});
+
+test("members are a list with visible Approve and Revoke labels, not icon-only buttons", async () => {
+  const items = [
+    row("a", { status: "pending", role: "respondent" }),
+    row("b", { role: "admin" }),
+    row("c", { status: "revoked" }),
+  ];
+  const page = pageHarness({
+    members: { items, next: null },
+    listMembers: async () => ({ items, next: null }),
+  });
+  page.state.currentOrg = { id: "org", role: "owner", status: "approved" };
+  page.globals.statusBadge = markup.statusBadge;
+  const module = await load(page);
+  await module.loadMembers();
+  const html = page.box.markup;
+  assert.match(html, /^<ul class="card card-list" role="list">/);
+  assert.equal((html.match(/<li class="member-row/g) || []).length, 3);
+  assert.match(
+    html,
+    /data-approve="a" aria-label="Approve a@example\.net"[^>]*><svg[\s\S]*?#check[\s\S]*?<span class="button-label">Approve<\/span>/,
+  );
+  assert.match(
+    html,
+    /class="button danger-outline small"[^>]*data-revoke="a"[\s\S]*?<span class="button-label">Revoke<\/span>/,
+  );
+  assert.doesNotMatch(html, /data-revoke="c"|data-approve="b"/);
+  assert.doesNotMatch(html, /<table|data-label=|trash-2/);
+  // Revoking asks in a dialog that names the member and the consequence.
+  assert.match(membersSource, /await confirmDialog\(\{[\s\S]*?tone: "danger"/);
+  assert.doesNotMatch(membersSource, /\bconfirm\(/);
+});
+
+test("revoking runs only after the dialog is confirmed", async () => {
+  for (const answer of [false, true]) {
+    const page = pageHarness({
+      members: { items: [row("a")], next: null },
+      listMembers: async () => ({ items: [row("a")], next: null }),
+    });
+    const calls = [];
+    const dialogs = [];
+    page.globals.api.revokeMember = async (args) => calls.push(args);
+    page.globals.confirmDialog = async (options) => {
+      dialogs.push(options);
+      return answer;
+    };
+    page.globals.toast = () => {};
+    const module = await load(page);
+    await module.loadMembers();
+    const revoke = page.box.elements.find((e) => e.dataset.revoke === "a");
+    revoke.isConnected = true;
+    await revoke.onclick();
+    assert.equal(dialogs.length, 1);
+    assert.equal(dialogs[0].title, "Revoke a@example.net?");
+    assert.equal(dialogs[0].confirmLabel, "Revoke access");
+    assert.equal(dialogs[0].tone, "danger");
+    assert.match(dialogs[0].message, /keep anything they already received/);
+    assert.equal(calls.length, answer ? 1 : 0);
+  }
 });

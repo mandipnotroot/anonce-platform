@@ -139,18 +139,53 @@ export function deferred() {
   return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
 
-// A minimal stand-in for a button that keeps its icon across label changes.
-export function fakeButton(text, iconName) {
+// A minimal stand-in for a labelled button: its text lives in a
+// .button-label element, and the icon is never touched by label changes.
+export function fakeButton(text) {
+  const label = { textContent: text };
   return {
     disabled: false,
     isConnected: true,
-    dataset: iconName ? { icon: iconName } : {},
-    textContent: text,
-    querySelector: () => null,
-    insertAdjacentHTML() {},
-    prepend() {},
+    label,
+    querySelector: (selector) => (selector === ".button-label" ? label : null),
+    get textContent() {
+      return label.textContent;
+    },
+    set textContent(value) {
+      label.textContent = value;
+    },
     focus() {
       this.focused = true;
     },
   };
 }
+
+// The real markup helpers (icons, buttons, cards, callouts), for tests whose
+// subject is a view and not the helpers themselves. Spread it into `globals`
+// before the test's own fakes.
+const iconModule = await loadModule("components/icons.js", {
+  real: ["format.js"],
+});
+const cardsModule = await loadModule("components/cards.js", {
+  real: ["format.js"],
+  globals: {
+    icon: iconModule.icon,
+    retryButton: iconModule.retryButton,
+  },
+});
+export const markup = {
+  icon: iconModule.icon,
+  actionButton: iconModule.actionButton,
+  submitButton: iconModule.submitButton,
+  linkButton: iconModule.linkButton,
+  iconButton: iconModule.iconButton,
+  retryButton: iconModule.retryButton,
+  lockControl: iconModule.lockControl,
+  setButtonText: iconModule.setButtonText,
+  callout: cardsModule.callout,
+  emptyCard: cardsModule.emptyCard,
+  errorCard: cardsModule.errorCard,
+  loadingCard: cardsModule.loadingCard,
+  statCard: cardsModule.statCard,
+  statusBadge: cardsModule.statusBadge,
+};

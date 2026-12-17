@@ -5,7 +5,7 @@ import { esc } from "../format.js";
 import { load, path, routeHash } from "../navigation.js";
 import { state } from "../state.js";
 import { enhanceFields } from "./forms.js";
-import { icon, renderButtonIcons } from "./icons.js";
+import { icon, linkButton } from "./icons.js";
 
 // Move keyboard focus to the page heading (or the main region) after a render.
 function focusHeading() {
@@ -14,23 +14,44 @@ function focusHeading() {
   if (heading) heading.tabIndex = -1;
   (heading || main).focus({ preventScroll: true });
 }
-export function frame(body, title) {
+function orgSwitch(session, currentOrg, active) {
+  if (!session || !currentOrg) return "";
+  const name = esc(currentOrg.name || "Organization");
+  return `<a class="org-switch" href="#/orgs" title="Switch organization" aria-label="Current organization: ${name}. Switch organization"${active === "orgs" ? ' aria-current="page"' : ""}><span class="org-switch-mark">${icon("organization")}</span><span class="org-switch-text"><span class="org-switch-label">Organization</span><span class="org-switch-name">${name}</span></span>${icon("switchOrganization")}</a>`;
+}
+function navLink({ href, meaning, label, current, name = "" }) {
+  return `<a href="${href}"${name ? ` aria-label="${name}"` : ""}${current ? ' aria-current="page" class="active"' : ""}>${icon(meaning)}<span class="nav-label">${label}</span></a>`;
+}
+function mainNav(session, active) {
+  if (!session) return "";
+  const full = session.scope === "full";
+  return `<nav class="nav" aria-label="Main">${full ? navLink({ href: "#/", meaning: "overview", label: "Overview", current: !active }) + navLink({ href: "#/orgs", meaning: "organization", label: "Organizations", current: active === "orgs" }) : ""}${navLink({ href: "#/account", meaning: "account", label: 'Account<span class="nav-detail"> &amp; recovery</span>', current: active === "account", name: "Account and recovery" })}</nav>`;
+}
+function accountArea(session, active) {
+  if (session)
+    return `<div class="header-account" title="${esc(session.email || "Member")}"><span>${esc(session.email || "Member")}</span></div>`;
+  return `<div class="header-account">${
+    active === "register" || active === "recover"
+      ? linkButton("signIn", "Sign in", "login", "secondary small")
+      : linkButton("addPerson", "Create account", "register", "secondary small")
+  }</div>`;
+}
+// width picks the page column: "wide" (lists), "form" (forms and review
+// pages) or "narrow" (sign-in and invitations).
+export function frame(body, title, width = "wide") {
   // Replacing the markup drops focus to the page body, so remember whether
   // the visitor was working inside the page.
   const hadFocus = root.contains(document.activeElement);
   root.setAttribute("aria-busy", "false");
+  document.body.classList.toggle("has-nav", Boolean(state.session));
   document.title = `${title} · Anonce`;
   const session = state.session;
   const currentOrg = state.currentOrg;
   const sourceURL = esc(api.getSourceURL());
-  const sourceLink = `<a class="source-link" href="${sourceURL}" target="_blank" rel="noopener noreferrer">${icon("arrow-up-right")} Source code</a>`;
   const active = path()[0];
-  const workspaceLabel =
-    session && currentOrg
-      ? `<div class="workspace-label" title="${esc(currentOrg.name || "Organization")}" aria-label="Current organization: ${esc(currentOrg.name || "Organization")}"><span class="workspace-icon">${icon("building-2")}</span><strong>${esc(currentOrg.name || "Organization")}</strong></div>`
-      : "";
-  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><header class="site-header"><div class="site-header-inner"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${workspaceLabel}${session ? `<nav class="nav" aria-label="Main">${session.scope === "full" ? `<a href="#/" aria-label="Overview" ${!active ? 'aria-current="page"' : ""} class="${!active ? "active" : ""}"><span class="nav-item">${icon("house")}<span>Overview</span></span></a><a href="#/orgs" aria-label="Organizations" ${active === "orgs" ? 'aria-current="page"' : ""} class="${active === "orgs" ? "active" : ""}"><span class="nav-item">${icon("building-2")}<span>Organizations</span></span></a>` : ""}<a href="#/account" aria-label="Account and recovery" ${active === "account" ? 'aria-current="page"' : ""} class="${active === "account" ? "active" : ""}"><span class="nav-item">${icon("user-round")}<span class="nav-label"><span>Account</span><span class="nav-detail">&amp; recovery</span></span></span></a></nav>` : ""}<div class="header-account">${session ? esc(session.email || "Member") : active === "register" || active === "recover" ? '<a href="#/login">Sign in</a>' : '<a href="#/register">Create account</a>'}</div></div></header><div class="shell${session ? " has-nav" : ""}"><main class="main" id="main-content" tabindex="-1"><div class="content">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p>${sourceLink}</footer></div>`;
-  renderButtonIcons();
+  const switcher = orgSwitch(session, currentOrg, active);
+  const headerClasses = `site-header-inner${session ? " has-nav" : ""}${switcher ? " has-switch" : ""}`;
+  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to main content</a><header class="site-header"><div class="${headerClasses}"><a class="brand" href="#/" aria-label="Anonce home"><picture><source srcset="./assets/branding/anonce-logo-on-dark.svg" media="(prefers-color-scheme: dark)"><img class="brand-logo" src="./assets/branding/anonce-logo-on-light.svg" alt="Anonce"></picture></a>${switcher}${mainNav(session, active)}${accountArea(session, active)}</div></header><div class="shell"><main class="main" id="main-content" tabindex="-1"><div class="content${width === "wide" ? "" : ` content-${width}`}">${body}</div></main><footer class="site-footer"><p>Responses are designed to be anonymous. See your organization’s privacy policy for its trust assumptions.</p><a class="source-link" href="${sourceURL}" target="_blank" rel="noopener noreferrer">${icon("external")}<span>Source code</span></a></footer></div>`;
   root.querySelector(".skip-link").addEventListener("click", (event) => {
     event.preventDefault();
     const main = root.querySelector("#main-content");

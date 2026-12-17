@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { esc, utf8Length } from "../format.js";
-import { enhanceFields } from "./forms.js";
-import { icon } from "./icons.js";
+import { enhanceFields, selectControl } from "./forms.js";
+import { actionButton } from "./icons.js";
 
+const TYPES = [
+  ["text", "Text"],
+  ["single", "Choose one"],
+  ["multiple", "Choose multiple"],
+];
 export function questionHTML(q = {}, maxLabelBytes) {
-  return `<div class="question"><div class="question-top"><strong data-question-number>Question</strong><button class="icon-btn danger-icon" type="button" data-remove aria-label="Remove question">${icon("trash-2")}</button></div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" data-max-bytes="${maxLabelBytes}" data-limit-label="Question text" value="${esc(q.text)}"></div><div class="inline"><div class="field"><label>Answer type</label><select name="qtype"><option value="text" ${q.type === "text" ? "selected" : ""}>Text</option><option value="single" ${q.type === "single" ? "selected" : ""}>Choose one</option><option value="multiple" ${q.type === "multiple" ? "selected" : ""}>Choose multiple</option></select></div><label class="check question-required"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field" data-choices${q.type === "single" || q.type === "multiple" ? "" : " hidden"}><label>Choices <span class="help">(one per line, at least two)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
+  const typeOptions = TYPES.map(
+    ([value, label]) =>
+      `<option value="${value}"${q.type === value ? " selected" : ""}>${label}</option>`,
+  ).join("");
+  const isChoice = q.type === "single" || q.type === "multiple";
+  return `<div class="question"><div class="question-top"><strong data-question-number>Question</strong>${actionButton("remove", "Remove", 'data-remove aria-label="Remove question"', "danger-outline small")}</div><div class="field"><label>Question text</label><input name="qtext" required maxlength="${maxLabelBytes}" data-max-bytes="${maxLabelBytes}" data-limit-label="Question text" value="${esc(q.text)}"></div><div class="field-row"><div class="field"><label>Answer type</label>${selectControl('name="qtype"', typeOptions)}</div><label class="check question-required"><input name="qrequired" type="checkbox" ${q.required ? "checked" : ""}> Required</label></div><div class="field" data-choices${isChoice ? "" : " hidden"}><label>Choices <span class="help">(one per line, at least two)</span></label><textarea name="qoptions">${esc((q.options || []).join("\n"))}</textarea></div></div>`;
 }
 export function reviewQuestionEditor(maxQuestionLabelBytes, questions = []) {
-  return `<div class="section-row"><h2 class="section-title">Questions</h2><p id="question-limit" class="help" aria-live="polite"></p></div><div id="questions">${questions.map((question) => questionHTML(question, maxQuestionLabelBytes)).join("")}</div><button type="button" class="button secondary add-question" id="add-question" data-icon="plus">Add question</button>`;
+  return `<section class="card form-section"><div class="section-head"><h2 class="section-title">Questions</h2><p id="question-limit" class="help" aria-live="polite"></p></div><div id="questions" class="stack">${questions.map((question) => questionHTML(question, maxQuestionLabelBytes)).join("")}</div>${actionButton("create", "Add question", 'id="add-question"', "secondary add-question")}</section>`;
 }
 export function readReviewQuestions() {
   return [...document.querySelectorAll(".question")].map((question) => {
@@ -83,7 +93,7 @@ export function bindQuestionControls(limits) {
     list.lastElementChild.querySelector("[name=qtext]").focus();
   });
   list.addEventListener("click", (event) => {
-    // The click usually lands on the icon inside the button.
+    // The click usually lands on the icon or label inside the button.
     const removeButton = event.target.closest("[data-remove]");
     if (!removeButton) return;
     const question = removeButton.closest(".question");

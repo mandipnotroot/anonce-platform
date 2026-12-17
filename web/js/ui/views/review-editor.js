@@ -2,6 +2,7 @@
 import * as api from "../../app/index.js";
 import { frame, head } from "../components/frame.js";
 import { bind, bindFormChecks, formError } from "../components/forms.js";
+import { actionButton, submitButton } from "../components/icons.js";
 import {
   bindQuestionControls,
   readReviewQuestions,
@@ -13,20 +14,21 @@ import { go, load } from "../navigation.js";
 import { canCreateReviews } from "../permissions.js";
 import { state } from "../state.js";
 
+// The review form is split into sections so each screen of it has one job.
 export function reviewFields({
   descriptionLimit,
   maxQuestionLabelBytes,
   review = null,
 }) {
   const questions = review?.questions || [];
-  return `<div class="field"><label>Title</label><input name="title" required maxlength="${api.MAX_TITLE_BYTES}" data-max-bytes="${api.MAX_TITLE_BYTES}" data-limit-label="Title" ${review ? `value="${esc(review.title)}"` : 'placeholder="What would you like to learn?"'}></div><div class="field"><label>Description</label><textarea name="description" data-max-bytes="${descriptionLimit}" data-limit-label="Description" maxlength="${descriptionLimit}">${review ? esc(review.description) : ""}</textarea><p class="help">Optional. Everyone who responds sees it.</p></div><div class="field"><label>Responses per member</label><input name="maxResponses" type="number" min="1" max="100" value="${review ? esc(review.maxResponses || 1) : "1"}" required><p class="help">How many times each member can respond, from 1 to 100.</p></div><div class="inline"><div class="field"><label>Opens</label><input type="datetime-local" name="opensAt" value="${review ? dt(review.opensAt) : ""}"><p class="help">Optional. Leave blank to open when published.</p></div><div class="field"><label>Closes</label><input type="datetime-local" name="closesAt" value="${review ? dt(review.closesAt) : ""}"><p class="help">Optional. Leave blank to stay open until you close it.</p></div></div>${reviewQuestionEditor(maxQuestionLabelBytes, questions)}`;
+  return `<section class="card form-section"><div class="section-head"><div><h2 class="section-title">Basics</h2><p class="help">Everyone who responds sees the title and description.</p></div></div><div class="form-fields"><div class="field"><label>Title</label><input name="title" required maxlength="${api.MAX_TITLE_BYTES}" data-max-bytes="${api.MAX_TITLE_BYTES}" data-limit-label="Title" ${review ? `value="${esc(review.title)}"` : 'placeholder="What would you like to learn?"'}></div><div class="field"><label>Description</label><textarea name="description" data-max-bytes="${descriptionLimit}" data-limit-label="Description" maxlength="${descriptionLimit}">${review ? esc(review.description) : ""}</textarea><p class="help">Optional.</p></div></div></section><section class="card form-section"><div class="section-head"><h2 class="section-title">Responses and schedule</h2></div><div class="form-fields"><div class="field"><label>Responses per member</label><input name="maxResponses" type="number" min="1" max="100" value="${review ? esc(review.maxResponses || 1) : "1"}" required><p class="help">How many times each member can respond, from 1 to 100.</p></div><div class="field-row"><div class="field"><label>Opens</label><input type="datetime-local" name="opensAt" value="${review ? dt(review.opensAt) : ""}"><p class="help">Optional. Leave blank to open when published.</p></div><div class="field"><label>Closes</label><input type="datetime-local" name="closesAt" value="${review ? dt(review.closesAt) : ""}"><p class="help">Optional. Leave blank to stay open until you close it.</p></div></div></div></section>${reviewQuestionEditor(maxQuestionLabelBytes, questions)}`;
 }
 export function reviewPreview(title, description, questions) {
-  return `<div class="card response-card"><h2>${esc(title || "Untitled review")}</h2>${description ? `<p class="subtitle">${esc(description)}</p>` : ""}${questions.map((q) => `<div class="question-preview"><strong><span>${esc(q.text || "Question")}</span>${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</strong><div class="answer-options">${q.type === "text" ? '<textarea aria-label="Answer preview" disabled></textarea>' : q.options.map((o) => `<label class="answer-option"><input type="${q.type === "multiple" ? "checkbox" : "radio"}" disabled> ${esc(o)}</label>`).join("")}</div></div>`).join("")}</div>`;
+  return `<div class="card card-stack response-card"><h2>${esc(title || "Untitled review")}</h2>${description ? `<p class="subtitle">${esc(description)}</p>` : ""}${questions.map((q) => `<div class="question-preview"><strong><span>${esc(q.text || "Question")}</span>${q.required ? '&nbsp;<span class="required-indicator" aria-hidden="true">*</span><span class="sr-only"> required</span>' : ""}</strong><div class="answer-options">${q.type === "text" ? '<textarea aria-label="Answer preview" disabled></textarea>' : q.options.map((o) => `<label class="answer-option"><input type="${q.type === "multiple" ? "checkbox" : "radio"}" disabled> ${esc(o)}</label>`).join("")}</div></div>`).join("")}</div>`;
 }
 // The editable draft form with its Save and Preview controls.
 export function draftEditorMarkup(limits, review) {
-  return `<section class="card form-card"><form id="edit-review">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes, review })}${formError()}<div class="form-actions"><div class="toolbar"><button class="button" type="submit" data-busy="Saving…">Save draft</button><button class="button secondary" type="button" id="preview">Preview</button></div><p class="footnote">Changes are saved only when you select Save draft.</p></div></form></section><div id="preview-area"></div>`;
+  return `<form id="edit-review" class="form">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes, review })}${formError()}<div class="form-actions"><div class="toolbar">${submitButton("save", "Save draft", "Saving…")}${actionButton("preview", "Preview", 'id="preview"', "secondary")}</div><p class="footnote">Changes are saved only when you select Save draft.</p></div></form><div id="preview-area" class="page-section" hidden></div>`;
 }
 function reviewPayload(fd, questions) {
   return {
@@ -52,8 +54,9 @@ export async function renderNewReview(isCurrent) {
   let createdReview = null;
   // Keep setup local until submission; navigation must not create a draft.
   frame(
-    `${head("Create a review", "")}<section class="card form-card"><form id="review-setup">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes })}${formError(true)}<div class="toolbar"><button class="button" type="submit" data-busy="Creating…">Create review</button></div></form></section>`,
+    `${head("Create a review", "Set up the basics and the questions. You can keep editing the draft until you publish it.")}<form id="review-setup" class="form">${reviewFields({ descriptionLimit: limits.max_description_bytes, maxQuestionLabelBytes: limits.max_question_label_bytes })}${formError()}<div class="form-actions"><div class="toolbar">${submitButton("create", "Create review", "Creating…")}</div></div></form>`,
     "Create review",
+    "form",
   );
   bind("#review-setup", async (fd) => {
     const questions = readReviewQuestions();
@@ -108,7 +111,8 @@ export function bindDraftEditor(id, limits) {
   document.querySelector("#preview")?.addEventListener("click", () => {
     const data = new FormData(document.querySelector("#edit-review"));
     const area = document.querySelector("#preview-area");
-    area.innerHTML = `<div class="section-row"><h2 class="section-title" tabindex="-1">Preview</h2></div>${reviewPreview(data.get("title"), data.get("description"), readReviewQuestions())}`;
+    area.hidden = false;
+    area.innerHTML = `<div class="section-head"><h2 class="section-title" tabindex="-1">Preview</h2></div>${reviewPreview(data.get("title"), data.get("description"), readReviewQuestions())}`;
     const heading = area.querySelector("h2");
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "center" });

@@ -1,24 +1,21 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Keyboard focus */
+/* Keyboard focus and motion */
 :focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
 }
 /* State changes animate only when the visitor has not asked for less motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .card,
-  .form-card,
-  .question,
-  .review-row {
-    transition:
-      border-color 0.18s ease,
-      box-shadow 0.18s ease;
-  }
   .button,
+  .icon-button,
   .answer-option,
-  .nav a {
+  .nav a,
+  .org-switch {
     transition:
       background-color 0.15s,
       border-color 0.15s;
+  }
+  .disclosure-chevron {
+    transition: transform 0.15s ease;
   }
 }

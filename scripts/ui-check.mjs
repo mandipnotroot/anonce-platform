@@ -85,8 +85,10 @@ export const createInvite=async()=>({token:inviteToken});
 export const approveMember=async()=>{};
 export const revokeMember=async()=>{};
 export const changeMemberRole=async()=>{};
-export const listReviews=async()=>{reviewStarted++;if(failReviews)throw new Error("Reviews unavailable");if(!reviewHold)return {items:[],next:null};const value=await reviewHold;reviewFinished++;return value};
-export const listPendingResponses=async()=>{pendingStarted++;if(failPending)throw new Error("Pending responses unavailable");if(!pendingHold)return {items:[]};const value=await pendingHold;pendingFinished++;return value};
+let mockReviews=[],mockPending=[];
+export const setMockReviews=(items,pending=[])=>{mockReviews=items;mockPending=pending};
+export const listReviews=async()=>{reviewStarted++;if(failReviews)throw new Error("Reviews unavailable");if(!reviewHold)return {items:mockReviews,next:null};const value=await reviewHold;reviewFinished++;return value};
+export const listPendingResponses=async()=>{pendingStarted++;if(failPending)throw new Error("Pending responses unavailable");if(!pendingHold)return {items:mockPending};const value=await pendingHold;pendingFinished++;return value};
 export const createReview=async(input)=>{reviewCreates.push(input);return {id:"created-review",org_id:"org",title:"Draft review",status:"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[]}};
 export const updateReview=async(input)=>{reviewUpdates.push(input);if(failNextReviewUpdate){failNextReviewUpdate=false;throw new Error("Temporary save failure")}return {}};
 export const publishReview=async()=>({});
@@ -116,10 +118,10 @@ async function verifyRecoveryTools(page, expected) {
           ),
         ),
       );
-    await page.screenshot({
-      path: join(artifactDir, `anonce-toast-success-${width}.png`),
-      fullPage: true,
-    });
+    await fullShot(
+      page,
+      join(artifactDir, `anonce-toast-success-${width}.png`),
+    );
   }
   await page.setViewportSize(originalViewport);
   await page
@@ -140,6 +142,21 @@ async function verifyRecoveryTools(page, expected) {
   const download = await downloadPromise;
   assert.equal(download.suggestedFilename(), "anonce-recovery-phrase.txt");
   assert.equal(await readFile(await download.path(), "utf8"), `${expected}\n`);
+}
+
+// A tall page is photographed by making the window as tall as the page, so
+// the fixed bottom navigation appears where it really sits, at the bottom.
+async function fullShot(shotPage, path) {
+  const size = shotPage.viewportSize();
+  const height = await shotPage.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  await shotPage.setViewportSize({
+    width: size.width,
+    height: Math.max(size.height, height),
+  });
+  await shotPage.screenshot({ path });
+  await shotPage.setViewportSize(size);
 }
 
 // Exercise the actual journey markup, including controls below the fold.
@@ -223,6 +240,18 @@ async function verifyResponsiveControls(page, name, viewport, colorScheme) {
         widest + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
       if (select.getBoundingClientRect().width < needed)
         failures.push(`${describe(select)} select clips its longest option`);
+    }
+    // One gap between a heading row (or the review tabs) and what follows it.
+    for (const head of document.querySelectorAll(".section-head, .tabs")) {
+      if (!visible(head)) continue;
+      let next = head.nextElementSibling;
+      while (next && !next.checkVisibility()) next = next.nextElementSibling;
+      if (!next) continue;
+      const gap =
+        next.getBoundingClientRect().top - head.getBoundingClientRect().bottom;
+      const title = head.querySelector(".section-title")?.textContent || "tabs";
+      if (Math.abs(gap - 16) > 0.75)
+        failures.push(`gap under “${title}” is ${gap}px, not 16px`);
     }
     return failures;
   });
@@ -343,27 +372,47 @@ try {
           true,
           `${name} button accessible name missing`,
         );
-        assert.equal(
-          await capturePage.evaluate(() =>
-            [...document.querySelectorAll(".button .icon")].every(
-              (icon) => icon.complete && icon.naturalWidth > 0,
-            ),
-          ),
-          true,
-          `${name} action icon failed to load`,
-        );
-        assert.equal(
-          await capturePage.evaluate(() =>
-            [...document.querySelectorAll(".button[data-icon]")].every(
-              (button) =>
-                button
-                  .querySelector(".icon")
-                  ?.getAttribute("src")
-                  ?.includes(`/icons/${button.dataset.icon}.svg`),
-            ),
-          ),
-          true,
-          `${name} explicit action icon is missing or mismatched`,
+        // Every icon is a sprite reference that exists and takes the text color;
+        // every labelled button carries one, and icon-only controls are named.
+        const spriteIds = await capturePage.evaluate(async () => {
+          const text = await (await fetch("./assets/icons.svg")).text();
+          return [...text.matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]);
+        });
+        const iconProblems = await capturePage.evaluate((ids) => {
+          const problems = [];
+          for (const svg of document.querySelectorAll("svg.icon")) {
+            if (!svg.checkVisibility()) continue;
+            const id = svg
+              .querySelector("use")
+              ?.getAttribute("href")
+              ?.split("#")[1];
+            if (!ids.includes(id)) problems.push(`unknown icon ${id}`);
+            const box = svg.getBoundingClientRect();
+            if (box.width < 12 || box.height < 12)
+              problems.push(`icon ${id} renders at ${box.width}x${box.height}`);
+            if (svg.getAttribute("aria-hidden") !== "true")
+              problems.push(
+                `icon ${id} is not hidden from assistive technology`,
+              );
+          }
+          for (const control of document.querySelectorAll(".button")) {
+            if (!control.checkVisibility()) continue;
+            if (!control.querySelector("svg.icon"))
+              problems.push(
+                `button “${control.textContent.trim()}” has no icon`,
+              );
+          }
+          for (const control of document.querySelectorAll(".icon-button")) {
+            if (!control.checkVisibility()) continue;
+            if (!control.getAttribute("aria-label") || !control.title)
+              problems.push("icon-only control lacks a name or tooltip");
+          }
+          return problems;
+        }, spriteIds);
+        assert.deepEqual(
+          iconProblems,
+          [],
+          `${name} icons at ${viewport.width}px (${colorScheme}): ${iconProblems.join("; ")}`,
         );
         const buttonContrast = await capturePage.evaluate(() => {
           const luminance = (color) =>
@@ -432,8 +481,11 @@ try {
               probe.remove();
               return color;
             };
+            // An expanded toggle is highlighted on purpose.
             const secondary = [
-              ...document.querySelectorAll(".button.secondary"),
+              ...document.querySelectorAll(
+                '.button.secondary:not([aria-expanded="true"])',
+              ),
             ]
               .filter((button) => button.checkVisibility())
               .every(
@@ -456,11 +508,60 @@ try {
           true,
           `${name} secondary/ghost button treatment does not match its state at ${viewport.width}px (${colorScheme})`,
         );
+        if (name === "members" && viewport.width <= 390) {
+          // Compact member rows: ordinary addresses stay on one line, and a
+          // pending member's two actions sit side by side.
+          const rows = await capturePage.evaluate(() => {
+            const one = (email) => {
+              const node = [...document.querySelectorAll(".member-email")].find(
+                (n) => n.textContent === email,
+              );
+              const style = getComputedStyle(node);
+              return (
+                node.getBoundingClientRect().height <
+                parseFloat(style.lineHeight) * 1.5
+              );
+            };
+            const approve = document
+              .querySelector('[data-approve="pending"]')
+              .getBoundingClientRect();
+            const revoke = document
+              .querySelector('[data-revoke="pending"]')
+              .getBoundingClientRect();
+            return {
+              oneLine: [
+                "owner@example.net",
+                "reviewer@example.net",
+                "respondent@example.net",
+                "pending@example.net",
+                "revoked@example.net",
+              ].map((email) => [email, one(email)]),
+              sameTop: Math.abs(approve.top - revoke.top) < 1,
+              sideBySide: approve.right <= revoke.left,
+            };
+          });
+          for (const [email, single] of rows.oneLine)
+            assert.equal(
+              single,
+              true,
+              `${email} breaks across lines at ${viewport.width}px`,
+            );
+          assert.equal(
+            rows.sameTop,
+            true,
+            `Approve and Revoke differ in height at ${viewport.width}px`,
+          );
+          assert.equal(
+            rows.sideBySide,
+            true,
+            `Approve and Revoke overlap at ${viewport.width}px`,
+          );
+        }
         if (name === "recovery")
           assert.equal(
             await capturePage.evaluate(() => {
               const alert = document
-                .querySelector(".auth-card .alert")
+                .querySelector(".callout-warning")
                 .getBoundingClientRect();
               const firstWord = document
                 .querySelector(".word")
@@ -508,11 +609,9 @@ try {
                   style.borderTopColor,
                   style.backgroundColor,
                 );
-                const iconStyle = icon && getComputedStyle(icon);
+                // The icon is part of the text: it takes the badge's own color.
                 const iconVisible = Boolean(
-                  iconStyle &&
-                  iconStyle.filter !== "none" &&
-                  iconStyle.opacity !== "0",
+                  icon && getComputedStyle(icon).color === style.color,
                 );
                 badge.remove();
                 return { tone, textContrast, borderContrast, iconVisible };
@@ -536,17 +635,17 @@ try {
             assert.equal(
               iconVisible,
               true,
-              `${tone} badge icon filter missing at ${viewport.width}px (${colorScheme})`,
+              `${tone} badge icon does not follow the badge color at ${viewport.width}px (${colorScheme})`,
             );
           }
         }
-        await capturePage.screenshot({
-          path: join(
+        await fullShot(
+          capturePage,
+          join(
             artifactDir,
             `anonce-${name}-${viewport.width}-${colorScheme}.png`,
           ),
-          fullPage: true,
-        });
+        );
       }
     }
   };
@@ -615,7 +714,8 @@ try {
     await page
       .locator("#password")
       .evaluate((input) =>
-        input.parentElement
+        input
+          .closest(".field")
           .querySelector(".help")
           ?.textContent.includes("At least 12 characters."),
       ),
@@ -624,6 +724,31 @@ try {
   );
   await page.locator("#email").fill("demo@example.net");
   await page.locator("#password").fill("correct horse battery staple");
+  // The password can be shown and hidden again from the keyboard.
+  const showPassword = page.getByRole("button", { name: "Show password" });
+  assert.equal(
+    await page.locator("#password").getAttribute("type"),
+    "password",
+  );
+  await showPassword.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#password").getAttribute("type"), "text");
+  assert.equal(await showPassword.getAttribute("aria-pressed"), "true");
+  assert.match(
+    await showPassword.locator("use").getAttribute("href"),
+    /#eye-off$/,
+  );
+  await page.keyboard.press("Space");
+  assert.equal(
+    await page.locator("#password").getAttribute("type"),
+    "password",
+  );
+  assert.equal(await showPassword.getAttribute("aria-pressed"), "false");
+  assert.equal(
+    await page.locator("#password").inputValue(),
+    "correct horse battery staple",
+    "toggling keeps what was typed",
+  );
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("heading", { name: "Your recovery phrase" }).waitFor();
   await captures("recovery");
@@ -635,6 +760,17 @@ try {
   const expectedPhrase =
     "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima";
   await verifyRecoveryTools(page, expectedPhrase);
+  // Leaving before confirming the phrase is saved asks first.
+  await page.getByRole("link", { name: "Organizations", exact: true }).click();
+  const leaveDialog = page.getByRole("dialog", {
+    name: "Leave without saving your recovery phrase?",
+  });
+  await leaveDialog.waitFor();
+  await leaveDialog
+    .getByRole("button", { name: "Keep phrase visible" })
+    .click();
+  await leaveDialog.waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "Your recovery phrase" }).waitFor();
   await page.locator("#saved").check();
   await page.getByRole("button", { name: "Continue to Anonce" }).click();
   await page.getByRole("heading", { name: "Overview" }).waitFor();
@@ -646,7 +782,9 @@ try {
   await page.evaluate(() => {
     location.hash = "#/orgs";
   });
-  await page.getByRole("heading", { name: "Organizations" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Organizations", exact: true })
+    .waitFor();
   await page.evaluate(async () =>
     (await import("/js/app/index.js")).holdOverview(),
   );
@@ -681,7 +819,8 @@ try {
     await page
       .locator("#password input[name=newPassword]")
       .evaluate((input) =>
-        input.parentElement
+        input
+          .closest(".field")
           .querySelector(".help")
           ?.textContent.includes("At least 12 characters."),
       ),
@@ -717,7 +856,9 @@ try {
   await page.evaluate(() => {
     location.hash = "#/orgs";
   });
-  await page.getByRole("heading", { name: "Organizations" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Organizations", exact: true })
+    .waitFor();
   await page.evaluate(() => {
     location.hash = "#/";
   });
@@ -739,7 +880,9 @@ try {
   await page.evaluate(() => {
     location.hash = "#/orgs";
   });
-  await page.getByRole("heading", { name: "Organizations" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Organizations", exact: true })
+    .waitFor();
   await page.evaluate(async () =>
     (await import("/js/app/index.js")).holdOverview(),
   );
@@ -778,10 +921,31 @@ try {
   await errorPage.locator("#email").fill("demo@example.net");
   await errorPage.locator("#password").fill("fail-password");
   await errorPage.getByRole("button", { name: "Sign in" }).click();
-  await errorPage
-    .locator("#toast-region")
-    .getByText("Email or password is incorrect.")
-    .waitFor();
+  // A failed form reports inline, next to the form, and is announced.
+  const inlineError = errorPage.locator("#auth [data-form-error]");
+  await inlineError.getByText("Email or password is incorrect.").waitFor();
+  assert.equal(await inlineError.getAttribute("role"), "alert");
+  assert.equal(
+    await errorPage.locator("#toast-region .toast").count(),
+    0,
+    "form failure must not also raise a toast",
+  );
+  for (const width of [1365, 390]) {
+    await errorPage.setViewportSize({
+      width,
+      height: width > 640 ? 900 : 844,
+    });
+    await errorPage.evaluate(() => window.scrollTo(0, 0));
+    await errorPage.screenshot({
+      path: join(artifactDir, `anonce-form-error-${width}.png`),
+    });
+  }
+  // A transient outcome without a form of its own is a toast. It sits along
+  // the bottom edge and never covers the header, the organization or the
+  // main navigation.
+  await errorPage.evaluate(async () =>
+    (await import("/js/ui/components/toast.js")).toast("Reviews unavailable"),
+  );
   for (const width of [1365, 390]) {
     await errorPage.setViewportSize({
       width,
@@ -797,25 +961,40 @@ try {
           ),
         ),
       );
+    const clear = await errorPage.evaluate(() => {
+      const toast = document
+        .querySelector("#toast-region .toast")
+        .getBoundingClientRect();
+      const covered = [
+        ...document.querySelectorAll(
+          ".site-header a, .site-header-inner > *, .nav a",
+        ),
+      ].filter((node) => {
+        const box = node.getBoundingClientRect();
+        return (
+          box.width &&
+          box.left < toast.right &&
+          box.right > toast.left &&
+          box.top < toast.bottom &&
+          box.bottom > toast.top
+        );
+      });
+      return covered.length === 0;
+    });
+    assert.equal(clear, true, `toast covers navigation at ${width}px`);
     await errorPage.screenshot({
       path: join(artifactDir, `anonce-toast-error-${width}.png`),
-      fullPage: true,
     });
   }
-  assert.equal(
-    await errorPage
-      .locator("#toast-region")
-      .getByText("Email or password is incorrect.")
-      .count(),
-    1,
-    "form error duplicated toast",
-  );
-  assert.equal(
-    await errorPage.locator("#auth .form-error").textContent(),
-    "",
-    "inline error duplicated toast",
-  );
-  await errorPage.getByRole("button", { name: "Sign in" }).click();
+  await errorPage
+    .locator("#toast-region .toast")
+    .getByRole("button", { name: "Dismiss notification" })
+    .click();
+  await errorPage.evaluate(async () => {
+    const { toast } = await import("/js/ui/components/toast.js");
+    toast("First failure");
+    toast("Second failure");
+  });
   await errorPage.locator("#toast-region").getByRole("alert").nth(1).waitFor();
   assert.equal(
     await errorPage.locator("#toast-region .toast").count(),
@@ -847,20 +1026,12 @@ try {
       overflow:
         document.documentElement.scrollWidth >
         document.documentElement.clientWidth,
-      iconFailures: [...document.querySelectorAll(".icon")].filter(
-        (icon) => !icon.complete || icon.naturalWidth === 0,
-      ).length,
     }));
     assert.equal(theme.scheme, "light dark");
     assert.equal(
       theme.overflow,
       false,
       `horizontal overflow at ${viewport.width}px`,
-    );
-    assert.equal(
-      theme.iconFailures,
-      0,
-      `broken Lucide icon at ${viewport.width}px`,
     );
   }
 
@@ -876,7 +1047,7 @@ try {
   });
   await page.getByText("reviewer@example.net", { exact: true }).waitFor();
   assert.equal(
-    await page.locator(".workspace-label strong").textContent(),
+    await page.locator(".org-switch-name").textContent(),
     "Demo workspace",
   );
   assert.equal(
@@ -885,7 +1056,7 @@ try {
     "member area uses a clear Members heading",
   );
   assert.equal(
-    await page.locator(".members-context").textContent(),
+    await page.locator(".section-context").textContent(),
     "Demo workspace",
     "member heading retains its organization context",
   );
@@ -900,6 +1071,20 @@ try {
     "revoked members have no revoke action",
   );
   await page.getByRole("button", { name: "Add by email" }).click();
+  // Only one of the two member forms is open at a time.
+  await page.getByRole("button", { name: "Invite link" }).click();
+  assert.equal(await page.locator("#add-area").isHidden(), true);
+  assert.equal(await page.locator("#invite-area").isVisible(), true);
+  assert.equal(
+    await page.locator("#add-toggle").getAttribute("aria-expanded"),
+    "false",
+  );
+  assert.equal(
+    await page.locator("#invite-toggle").getAttribute("aria-expanded"),
+    "true",
+  );
+  await page.getByRole("button", { name: "Add by email" }).click();
+  assert.equal(await page.locator("#invite-area").isHidden(), true);
   assert.deepEqual(
     await page
       .locator("#member-role option")
@@ -942,7 +1127,7 @@ try {
     "focus moves to the Members heading when the button disappears",
   );
   assert.equal(
-    await page.locator("#member-area tbody tr").count(),
+    await page.locator("#member-area .member-row").count(),
     7,
     "later pages append to the loaded members",
   );
@@ -953,7 +1138,7 @@ try {
     .getByText("extra-2@example.net", { exact: true })
     .waitFor();
   assert.equal(
-    await page.locator("#member-area tbody tr").count(),
+    await page.locator("#member-area .member-row").count(),
     7,
     "a reload keeps pages that were already loaded",
   );
@@ -993,7 +1178,7 @@ try {
           rect.bottom <= innerHeight &&
           rect.left >= 0 &&
           rect.right <= innerWidth &&
-          document.elementFromPoint(x, y) === node
+          node.contains(document.elementFromPoint(x, y))
         );
       };
       return {
@@ -1012,7 +1197,15 @@ try {
     (await import("/js/app/index.js")).setInviteToken(""),
   );
   await createInviteLink();
-  await page.locator("#toast-region .toast-error").first().waitFor();
+  await page
+    .locator("#invite [data-form-error]")
+    .getByText("Could not create the invite link. Please try again.")
+    .waitFor();
+  assert.equal(
+    await page.locator("#toast-region .toast-error").count(),
+    0,
+    "invite failure is reported inline, not as a toast",
+  );
   assert.equal(
     await page.locator("#invite-result input").count(),
     0,
@@ -1107,17 +1300,31 @@ try {
   await page.setViewportSize({ width: 320, height: 720 });
 
   for (const id of ["pending-org", "revoked-org"]) {
-    const open = page.locator(`[data-org="${id}"]`);
-    assert.equal(await open.isVisible(), false, `${id} open action is hidden`);
-    await open.evaluate((button) => button.click());
     assert.equal(
-      await page.locator(".workspace-label strong").textContent(),
+      await page.locator(`[data-org="${id}"]`).count(),
+      0,
+      `${id} has no switch action`,
+    );
+    assert.equal(
+      await page.locator(".org-switch-name").textContent(),
       "Demo workspace",
     );
   }
-  await page.locator('[data-org="respondent-org"]').click();
-  for (const orgId of ["respondent-org", "reviewer-org"]) {
+  // The current organization shows a badge where the others have Switch.
+  const switchTo = async (orgId) => {
     await page.locator(`[data-org="${orgId}"]`).click();
+    assert.equal(
+      await page.locator(`[data-org="${orgId}"]`).count(),
+      0,
+      `${orgId} is current and has no Switch button`,
+    );
+    assert.equal(
+      await page.locator(".org-row.is-current .status-badge").textContent(),
+      "Current",
+    );
+  };
+  for (const orgId of ["reviewer-org", "respondent-org"]) {
+    await switchTo(orgId);
     assert.equal(
       await page.locator("#member-area").count(),
       0,
@@ -1138,7 +1345,6 @@ try {
       `${orgId} must not request membership roster`,
     );
   }
-  await page.locator('[data-org="respondent-org"]').click();
   assert.equal(
     await page
       .locator(
@@ -1175,6 +1381,86 @@ try {
     "owner metrics return after switching back",
   );
   await captures("overview");
+  // A populated overview: every row kind, long titles and pending responses.
+  await page.evaluate(async () => {
+    const api = await import("/js/app/index.js");
+    api.setMockReviews(
+      [
+        {
+          id: "r-open",
+          title:
+            "Quarterly engineering feedback with a deliberately long title that has to wrap",
+          status: "published",
+          is_creator: true,
+          contentState: "ok",
+          accepted_count: "12",
+          issued_count: "1",
+          completedOnThisBrowser: true,
+        },
+        {
+          id: "r-draft",
+          title: "Onboarding survey",
+          status: "draft",
+          is_creator: true,
+          contentState: "ok",
+          accepted_count: "0",
+          issued_count: "0",
+        },
+        {
+          id: "r-closed",
+          title: "Annual review",
+          status: "closed",
+          is_creator: true,
+          contentState: "ok",
+          accepted_count: "40",
+          issued_count: "42",
+        },
+        {
+          id: "r-other",
+          title: "Team health check",
+          status: "published",
+          is_creator: false,
+          contentState: "ok",
+        },
+        {
+          id: "r-locked",
+          title: "hidden",
+          status: "published",
+          is_creator: false,
+          contentState: "locked",
+        },
+      ],
+      [{ pendingId: "p1", title: "Team health check" }],
+    );
+    location.hash = "#/orgs";
+  });
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByText("Annual review", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Edit draft", exact: true }).count(),
+    1,
+    "a draft offers Edit draft",
+  );
+  assert.equal(
+    await page
+      .getByRole("link", { name: "View responses", exact: true })
+      .count(),
+    2,
+    "published and closed reviews offer View responses",
+  );
+  assert.equal(
+    await page.getByRole("link", { name: "Respond", exact: true }).count(),
+    2,
+    "open, unlocked reviews offer Respond",
+  );
+  await page.getByText("12 responses accepted").waitFor();
+  await page.getByText("1 permission issued").waitFor();
+  await page.getByText("You responded on this browser").waitFor();
+  await page.getByText("No response from this browser yet").first().waitFor();
+  await captures("overview-populated");
+  await page.evaluate(async () =>
+    (await import("/js/app/index.js")).setMockReviews([], []),
+  );
 
   await page.evaluate(async () => {
     (await import("/js/app/index.js")).setMockRole("admin");
@@ -1221,30 +1507,126 @@ try {
     ["reviewer", "respondent"],
     "admins cannot add other admins",
   );
-  let revokePrompt = "";
+  // Revoking asks first, in a dialog that names the member and the
+  // consequence. Escape and Cancel keep the member and return focus.
   const revokeButton = page.locator('[data-revoke="reviewer"]');
-  page.once("dialog", async (dialog) => {
-    await dialog.dismiss();
+  const revokeDialog = page.getByRole("dialog", {
+    name: "Revoke reviewer@example.net?",
   });
   await revokeButton.click();
+  await revokeDialog.waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent.trim()),
+    "Cancel",
+    "the dialog starts on its safe choice",
+  );
+  assert.equal(
+    await revokeDialog.locator(".dialog-message").textContent(),
+    "They lose access to this organization’s reviews but keep anything they already received.",
+  );
+  // The dialog in both themes and widths: its own buttons stay readable and
+  // it never overflows the window.
+  for (const viewport of [
+    { width: 1365, height: 900 },
+    { width: 390, height: 844 },
+    { width: 320, height: 640 },
+  ])
+    for (const colorScheme of ["light", "dark"]) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme });
+      await settle(page);
+      const dialogCheck = await page.evaluate(() => {
+        const luminance = (color) =>
+          color
+            .match(/[\d.]+/g)
+            .slice(0, 3)
+            .map((value) => Number(value) / 255)
+            .map((value) =>
+              value <= 0.04045
+                ? value / 12.92
+                : ((value + 0.055) / 1.055) ** 2.4,
+            )
+            .reduce(
+              (sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i],
+              0,
+            );
+        const ratio = (a, b) => {
+          const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+          return (hi + 0.05) / (lo + 0.05);
+        };
+        const dialog = document.querySelector("dialog.dialog");
+        const box = dialog.getBoundingClientRect();
+        const style = getComputedStyle(dialog);
+        return {
+          fits:
+            box.left >= 0 &&
+            box.right <= innerWidth &&
+            box.top >= 0 &&
+            box.bottom <= innerHeight,
+          text: ratio(style.color, style.backgroundColor),
+          buttons: [...dialog.querySelectorAll(".button")].map((button) => {
+            const s = getComputedStyle(button);
+            const box = button.getBoundingClientRect();
+            return {
+              name: button.textContent.trim(),
+              contrast: ratio(s.color, s.backgroundColor),
+              tall: box.height >= 43.5,
+            };
+          }),
+          mark: (() => {
+            const mark = document.querySelector(".dialog-mark");
+            const s = getComputedStyle(mark);
+            return ratio(s.color, s.backgroundColor);
+          })(),
+        };
+      });
+      const at = `${viewport.width}px (${colorScheme})`;
+      assert.equal(dialogCheck.fits, true, `dialog does not fit at ${at}`);
+      assert.ok(dialogCheck.text >= 4.5, `dialog text contrast at ${at}`);
+      assert.ok(dialogCheck.mark >= 3, `dialog icon contrast at ${at}`);
+      for (const { name, contrast, tall } of dialogCheck.buttons) {
+        assert.ok(
+          contrast >= 4.5,
+          `dialog button ${name} contrast ${contrast.toFixed(2)} at ${at}`,
+        );
+        assert.ok(tall, `dialog button ${name} below 44px at ${at}`);
+      }
+      if (viewport.width !== 320)
+        await page.screenshot({
+          path: join(
+            artifactDir,
+            `anonce-dialog-${viewport.width}-${colorScheme}.png`,
+          ),
+        });
+    }
+  await page.setViewportSize({ width: 1365, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.keyboard.press("Escape");
+  await revokeDialog.waitFor({ state: "detached" });
   assert.equal(
     await revokeButton.evaluate((button) => button === document.activeElement),
     true,
-    "cancelled native confirmation did not restore focus",
+    "Escape did not restore focus to the Revoke button",
   );
-  page.once("dialog", async (dialog) => {
-    revokePrompt = dialog.message();
-    await dialog.accept();
-  });
+  assert.equal(
+    await page.locator('[data-revoke="reviewer"]').count(),
+    1,
+    "a cancelled revoke keeps the member",
+  );
   await revokeButton.click();
+  await revokeDialog.getByRole("button", { name: "Cancel" }).click();
+  await revokeDialog.waitFor({ state: "detached" });
+  assert.equal(
+    await revokeButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Cancel did not restore focus to the Revoke button",
+  );
+  await revokeButton.click();
+  await revokeDialog.getByRole("button", { name: "Revoke access" }).click();
   await page
     .locator("#toast-region")
     .getByText("Membership revoked.")
     .waitFor();
-  assert.equal(
-    revokePrompt,
-    "Revoke reviewer@example.net? They lose access to this organization’s reviews but keep anything they already received.",
-  );
 
   await page.evaluate(() => {
     location.hash = "#/review/review/results";
@@ -1258,7 +1640,7 @@ try {
     "review status badge renders as markup",
   );
   assert.equal(
-    await page.locator(".workspace-label strong").textContent(),
+    await page.locator(".org-switch-name").textContent(),
     "Other workspace",
     "workspace label follows review organization",
   );
@@ -1485,9 +1867,14 @@ try {
   await page.getByText("What would help?", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Publish review" }).click();
   await page
-    .locator("#toast-region")
+    .locator("#review-status")
     .getByText(/Save your draft first/)
     .waitFor();
+  assert.equal(
+    await page.locator("#toast-region .toast").count(),
+    0,
+    "a publish precondition is reported next to the button, not as a toast",
+  );
   await page.getByRole("button", { name: "Save draft" }).click();
   await page
     .locator("#toast-region")
@@ -1502,7 +1889,7 @@ try {
   await captures("response-form");
   // "Who can see what?" starts closed, toggles from the keyboard, and shows a
   // visible focus ring.
-  const visibility = page.locator("details.visibility");
+  const visibility = page.locator("details.disclosure");
   const visibilitySummary = visibility.locator("summary");
   assert.equal(await visibility.evaluate((el) => el.open), false);
   await visibilitySummary.focus();
@@ -1645,7 +2032,7 @@ try {
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
-    const iconFilters = {};
+    const iconColors = {};
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
       const theme = await page.evaluate(() => ({
@@ -1653,13 +2040,9 @@ try {
         background: getComputedStyle(document.documentElement)
           .getPropertyValue("--paper")
           .trim(),
-        iconFilter: getComputedStyle(document.querySelector(".icon")).filter,
         overflow:
           document.documentElement.scrollWidth >
           document.documentElement.clientWidth,
-        iconFailures: [...document.querySelectorAll(".icon")].filter(
-          (icon) => !icon.complete || icon.naturalWidth === 0,
-        ).length,
       }));
       assert.equal(theme.scheme, "light dark");
       assert.equal(
@@ -1675,48 +2058,42 @@ try {
           "rgb(20, 19, 24)",
           "dark theme background must use charcoal",
         );
-      iconFilters[colorScheme] = theme.iconFilter;
+      // Icons take the color of their text, so they follow the theme.
       const palette = await page.evaluate(() => ({
-        accent: getComputedStyle(document.documentElement)
-          .getPropertyValue("--accent-icon-filter")
-          .trim(),
-        generic: getComputedStyle(document.documentElement)
-          .getPropertyValue("--icon-filter")
-          .trim(),
-        source: getComputedStyle(document.querySelector(".source-link .icon"))
-          .filter,
-        navigation: getComputedStyle(document.querySelector(".nav .icon"))
-          .filter,
+        source: [
+          getComputedStyle(document.querySelector(".source-link .icon")).color,
+          getComputedStyle(document.querySelector(".source-link")).color,
+        ],
+        navigation: [
+          getComputedStyle(document.querySelector(".nav a .icon")).color,
+          getComputedStyle(document.querySelector(".nav a")).color,
+        ],
       }));
       assert.equal(
-        palette.generic,
-        palette.accent,
-        `${colorScheme} generic icon token is stale`,
+        palette.source[0],
+        palette.source[1],
+        `${colorScheme} source link icon does not follow its text`,
       );
       assert.equal(
-        palette.source,
-        palette.navigation,
-        `${colorScheme} accent link icons mismatch`,
+        palette.navigation[0],
+        palette.navigation[1],
+        `${colorScheme} navigation icon does not follow its text`,
       );
+      iconColors[colorScheme] = palette.navigation[0];
       assert.equal(
         theme.overflow,
         false,
         `horizontal overflow at ${viewport.width}px`,
       );
-      assert.equal(
-        theme.iconFailures,
-        0,
-        `broken Lucide icon at ${viewport.width}px`,
+      await fullShot(
+        page,
+        join(artifactDir, `anonce-${viewport.width}-${colorScheme}.png`),
       );
-      await page.screenshot({
-        path: join(artifactDir, `anonce-${viewport.width}-${colorScheme}.png`),
-        fullPage: true,
-      });
     }
     assert.notEqual(
-      iconFilters.dark,
-      iconFilters.light,
-      `icon filter did not change for dark mode at ${viewport.width}px`,
+      iconColors.dark,
+      iconColors.light,
+      `icon color did not change for dark mode at ${viewport.width}px`,
     );
   }
 
@@ -1765,13 +2142,13 @@ try {
         true,
         `workspace main offset suggests phantom sidebar at ${viewport.width}px`,
       );
-      await recoveryPage.screenshot({
-        path: join(
+      await fullShot(
+        recoveryPage,
+        join(
           artifactDir,
           `anonce-workspace-${viewport.width}-${colorScheme}.png`,
         ),
-        fullPage: true,
-      });
+      );
     }
   }
   await recoveryPage.evaluate(() => {
@@ -1799,13 +2176,50 @@ try {
   const rotateButton = recoveryPage.getByRole("button", {
     name: "Replace recovery phrase",
   });
+  // With a new phrase on screen, replacing it again asks before discarding.
+  const phraseDialog = recoveryPage.getByRole("dialog", {
+    name: "Leave without saving your recovery phrase?",
+  });
   await rotateButton.click();
-  await recoveryPage.locator("#new-phrase .word").first().waitFor();
+  await phraseDialog.waitFor();
+  await phraseDialog
+    .getByRole("button", { name: "Keep phrase visible" })
+    .click();
+  await phraseDialog.waitFor({ state: "detached" });
+  assert.equal(
+    await recoveryPage.locator("#new-phrase .word").count(),
+    12,
+    "keeping the phrase leaves it on screen",
+  );
+  await recoveryPage.waitForFunction(
+    () => !document.querySelector("#rotate [type=submit]").disabled,
+    null,
+    { timeout: 3000 },
+  );
   assert.equal(
     await rotateButton.locator(".icon").count(),
-    0,
-    "unconfigured action remains icon-free after busy-state restore",
+    1,
+    "the button keeps its icon after the busy state",
   );
+  // Leaving the page with an unsaved phrase asks too; Discard moves on.
+  await recoveryPage
+    .getByRole("link", { name: "Overview", exact: true })
+    .click();
+  await phraseDialog.waitFor();
+  assert.equal(
+    await recoveryPage.evaluate(() => location.hash),
+    "#/account",
+    "the address stays on the phrase page while the visitor decides",
+  );
+  await recoveryPage.keyboard.press("Escape");
+  await phraseDialog.waitFor({ state: "detached" });
+  assert.equal(await recoveryPage.locator("#new-phrase .word").count(), 12);
+  await recoveryPage
+    .getByRole("link", { name: "Overview", exact: true })
+    .click();
+  await phraseDialog.getByRole("button", { name: "Discard phrase" }).click();
+  await recoveryPage.getByRole("heading", { name: "Overview" }).waitFor();
+  assert.equal(await recoveryPage.evaluate(() => location.hash), "#/");
   console.log(
     "UI check passed: auth, registration/recovery, org membership and confirm dialog, review create/edit/preview/publish/results, submission/receipt, account rotation, notifications, focus, theme and responsive checks.",
   );

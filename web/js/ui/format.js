@@ -42,9 +42,8 @@ export function formatReceiptDate(value) {
     ? `Unix time ${value}`
     : DATE_FORMAT.format(date);
 }
+// A count as text, or null when the server sent something that is not a count.
 export function countText(value) {
   if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value)) return value;
-  return Number.isSafeInteger(value) && value >= 0
-    ? String(value)
-    : "Unavailable";
+  return Number.isSafeInteger(value) && value >= 0 ? String(value) : null;
 }

@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { icon } from "./icons.js";
+
+// Toasts report the outcome of an action that has no form of its own, such as
+// "Member approved." A failure inside a form appears next to that form.
 export function toast(message, type = "error") {
   let region = document.querySelector("#toast-region");
   if (!region) {
@@ -16,21 +20,17 @@ export function toast(message, type = "error") {
   const marker = document.createElement("span");
   marker.className = "toast-marker";
   marker.setAttribute("aria-hidden", "true");
-  const markerIcon = document.createElement("img");
-  markerIcon.className = "icon";
-  markerIcon.alt = "";
-  markerIcon.setAttribute("aria-hidden", "true");
-  markerIcon.src = `./assets/icons/${type === "error" ? "ban" : "check-circle-2"}.svg`;
-  marker.appendChild(markerIcon);
+  marker.innerHTML = icon(type === "error" ? "warning" : "success");
   const text = document.createElement("span");
   text.className = "toast-message";
   text.textContent = message;
   item.append(marker, text);
   const close = document.createElement("button");
-  close.className = "toast-close";
+  close.className = "icon-button";
   close.type = "button";
   close.setAttribute("aria-label", "Dismiss notification");
-  close.textContent = "Close";
+  close.setAttribute("title", "Dismiss notification");
+  close.innerHTML = icon("dismiss");
   close.onclick = () => {
     dismiss();
   };

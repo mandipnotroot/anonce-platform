@@ -73,7 +73,8 @@ accDescr: Creator publishes encrypted review content and member HPKE key envelop
 | Module                                                 | Responsibility                                                                                                                                      |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `web/js/main.js`, `web/js/ui/`                         | Entry point, router, state, permissions, components, and views: rendering, navigation, and user interaction; calls the application facade.          |
-| `web/styles/`                                          | Stylesheets by concern (tokens, base, layout, components, states, focus, responsive, forced colors).                                                |
+| `web/styles/`                                          | Stylesheets by concern (tokens, base, header, layout, cards, components, forms, lists, questions, account, states, feedback, focus, forced colors). |
+| `web/assets/icons.svg`, `ui/components/icons.js`       | One same-origin SVG sprite of Lucide icons in `currentColor`; the list naming each icon's meaning.                                                  |
 | `web/js/app/index.js`                                  | Public application facade; its exports are the UI-facing contract.                                                                                  |
 | `web/js/app/session.js`                                | Shared session state, generation-based cancellation, and server configuration.                                                                      |
 | `web/js/app/auth.js`, `credentials.js`                 | Registration, sign-in, session restoration, sign-out; password change, recovery rotation, and account recovery.                                     |

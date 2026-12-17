@@ -6,6 +6,7 @@ import {
   deferred,
   fakeButton,
   loadModule,
+  markup,
   plain,
   sourceOf,
 } from "./helpers.mjs";
@@ -33,6 +34,7 @@ test("review dashboard hides locked member metadata and aggregates creator-owned
   const overview = await loadModule("views/overview.js", {
     real: ["permissions.js", "format.js"],
     globals: {
+      ...markup,
       state: {
         reviews: [creator, member],
         currentOrg: { role: "reviewer", status: "approved" },
@@ -43,7 +45,6 @@ test("review dashboard hides locked member metadata and aggregates creator-owned
         rendered = markup;
       },
       head: () => "",
-      button: () => "",
       statCard: (label, value) => `${label} ${value}`,
       statusBadge: () => "Open",
       emptyCard: () => "",
@@ -60,9 +61,10 @@ test("review dashboard hides locked member metadata and aggregates creator-owned
     },
   });
   overview.renderHome();
-  assert.match(rendered, /Your reviews/);
-  assert.match(rendered, /4 accepted/);
-  assert.match(rendered, /7 issued/);
+  assert.match(rendered, /Reviews you created/);
+  assert.match(rendered, /4 responses accepted/);
+  assert.match(rendered, /7 permissions issued/);
+  assert.match(rendered, /Response permissions issued 7/);
   assert.doesNotMatch(rendered, /Secret title|Unavailable accepted|0 accepted/);
   assert.match(
     sourceOf("permissions.js"),
@@ -71,17 +73,14 @@ test("review dashboard hides locked member metadata and aggregates creator-owned
 });
 
 test("dashboard exposes local completion and response action for creators and members", () => {
-  assert.match(overviewSource, /Completed on this browser/);
-  assert.match(overviewSource, /No completion recorded here/);
+  assert.match(overviewSource, /You responded on this browser/);
+  assert.match(overviewSource, /No response from this browser yet/);
   assert.match(overviewSource, /completedOnThisBrowser === true/);
   assert.match(overviewSource, /const respond =\s*r\.status === "published"/);
+  assert.match(overviewSource, /const actions = manage \+ respond;/);
   assert.match(
     overviewSource,
-    /\$\{mine \? button\("Manage"[\s\S]*?\$\{respond\}/,
-  );
-  assert.match(
-    overviewSource,
-    /class="review-meta">\$\{statusBadge\(r\.status\)\}\$\{mine \? metrics : ""\}\$\{detail \?/,
+    /class="review-meta">\$\{statusBadge\(r\.status\)\}\$\{metrics\}\$\{detail \?/,
   );
   assert.match(overviewSource, /Review content could not be verified/);
   const detail = sourceOf("views/review-detail.js");
@@ -91,6 +90,27 @@ test("dashboard exposes local completion and response action for creators and me
   );
   assert.match(detail, /Members approved later need a future review/);
   assert.doesNotMatch(allSource, /pending globally|not submitted/i);
+});
+
+test("the overview uses plain words for counts, empty lists and row actions", () => {
+  for (const jargon of [
+    /Issued authorizations/,
+    /Your reviews shown/,
+    /No completion recorded here/,
+    /"Unavailable"/,
+    /Nothing here yet/,
+    /Revision "/,
+  ])
+    assert.doesNotMatch(allSource, jargon);
+  assert.match(overviewSource, /Response permissions issued/);
+  assert.match(overviewSource, /Reviews you created/);
+  assert.match(overviewSource, /No reviews yet/);
+  assert.match(overviewSource, /"Edit draft"/);
+  assert.match(overviewSource, /"View responses"/);
+  assert.match(
+    sourceOf("views/review-detail.js"),
+    /"Version " \+ review\.revision/,
+  );
 });
 
 test("membership guidance remains available", () => {
@@ -128,6 +148,7 @@ function pendingHarness() {
       "navigation.js",
     ],
     globals: {
+      ...markup,
       state,
       location: {
         get hash() {
@@ -140,7 +161,6 @@ function pendingHarness() {
       },
       frame: (markup) => rendered.push(markup),
       head: () => "",
-      button: () => "",
       statCard: () => "",
       statusBadge: () => "",
       emptyCard: () => "",

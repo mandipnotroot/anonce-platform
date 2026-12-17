@@ -1,10 +1,28 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Forms and feedback states */
+/* Forms: fields, controls, sections and actions */
+.form {
+  display: grid;
+  gap: var(--space-5);
+}
+/* A titled group of fields inside a form. Long forms are split into several. */
+.form-section {
+  display: grid;
+  gap: var(--stack-gap);
+}
+.form-fields {
+  display: grid;
+  gap: var(--space-5);
+}
 .field {
   display: grid;
   min-width: 0;
   gap: var(--space-2);
-  margin: 0 0 var(--space-5);
+}
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+  gap: var(--space-5) var(--space-4);
 }
 .field label,
 .label {
@@ -18,16 +36,10 @@
 .field input,
 .field textarea,
 .field select,
+.select select,
 .share-box input,
 .answer-options textarea {
   width: 100%;
-}
-.field input,
-.field textarea,
-.field select,
-.table-wrap select,
-.share-box input,
-.answer-options textarea {
   min-width: 0;
   min-height: var(--target-size);
   padding: var(--space-2) var(--space-3);
@@ -35,6 +47,7 @@
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
+  font-size: var(--text-title);
 }
 textarea {
   resize: vertical;
@@ -50,84 +63,57 @@ textarea:disabled {
 }
 .field textarea,
 .answer-options textarea {
-  min-height: 100px;
+  min-height: 7.5rem;
   line-height: 1.5;
 }
 .help,
 .footnote {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: var(--text-small);
 }
 .form-error {
-  margin: var(--space-2) 0;
+  margin: 0;
   color: var(--danger);
-  font-size: var(--text-small);
+  font-size: var(--text-label);
+  font-weight: 560;
 }
 .form-error:empty {
   display: none;
 }
-.form-spaced {
-  margin-top: var(--space-4);
+
+/* The caret is a sprite icon laid over a select that has lost its native one. */
+.select {
+  position: relative;
+  display: block;
+  min-width: 0;
 }
-.form-actions .footnote,
-.button + .help {
-  margin-top: var(--space-3);
+.select select {
+  appearance: none;
+  padding-right: calc(var(--space-3) + var(--icon-size) + var(--space-2));
+  cursor: pointer;
 }
-.alert,
-.notice {
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid color-mix(in srgb, var(--blue) 25%, var(--line));
-  border-radius: var(--radius-control);
-  background: var(--tint);
-  color: var(--ink);
-  line-height: 1.55;
+.select > .icon {
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
 }
-.alert {
-  margin-bottom: var(--space-4);
+
+.password-field {
+  position: relative;
 }
-.alert p:first-child {
-  margin-top: 0;
+.password-field input {
+  padding-right: var(--target-size);
 }
-.alert p:last-child,
-.notice p:last-child {
-  margin-bottom: 0;
+.password-field .icon-button {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
-.alert-danger {
-  border-color: var(--status-danger-line);
-  background: var(--status-danger-bg);
-  color: var(--status-danger-ink);
-}
-.invite-notice,
-.pending-alert {
-  margin: var(--space-4) 0 0;
-}
-.receipt-notice {
-  margin-top: var(--space-5);
-  padding: var(--space-5);
-  border-color: var(--status-positive-line);
-  border-radius: var(--radius-card);
-  background: var(--status-positive-bg);
-}
-.receipt-notice h2 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-section);
-}
-.receipt-notice p:last-of-type {
-  margin-bottom: var(--space-4);
-}
-.receipt-status {
-  font-weight: 700;
-  color: var(--status-positive-ink);
-}
-.inline {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-.inline > * {
-  flex: 1;
-}
+
 .check,
 .answer-option {
   display: flex;
@@ -142,8 +128,8 @@ textarea:disabled {
 .check input,
 .answer-option input {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   margin: 0;
   accent-color: var(--blue);
 }
@@ -172,4 +158,27 @@ textarea:disabled {
 .answer-options {
   display: grid;
   gap: var(--space-2);
+}
+
+.form-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.share-box {
+  display: flex;
+  gap: var(--space-2);
+}
+.share-box input {
+  flex: 1;
+}
+
+@media (max-width: 640px) {
+  .form-actions {
+    align-items: stretch;
+  }
+  .share-box {
+    flex-direction: column;
+  }
 }

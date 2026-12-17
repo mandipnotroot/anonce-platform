@@ -1,14 +1,22 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+/* Windows high contrast: keep every surface and control outlined. */
 @media (forced-colors: active) {
   .button,
+  .icon-button,
   .nav a,
+  .org-switch,
   .card,
-  .form-card,
-  .question,
-  .review-row {
+  .callout,
+  .toast,
+  .dialog,
+  .question {
     border: 1px solid CanvasText;
   }
-  .nav a.active {
+  .nav a.active,
+  .org-switch[aria-current="page"] {
     outline: 1px solid Highlight;
+  }
+  .org-row.is-current {
+    border-inline-start: 3px solid Highlight;
   }
 }

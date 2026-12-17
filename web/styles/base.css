@@ -29,6 +29,24 @@ a {
 a {
   color: inherit;
 }
+/* Keep a focused control clear of what covers the bottom of the window: the
+   bottom navigation and up to three stacked notifications. */
+:root {
+  --toast-count: 0;
+  scroll-padding-bottom: calc(
+    var(--nav-clearance) + var(--toast-count) *
+      (var(--toast-slot) + var(--space-3)) + var(--space-4)
+  );
+}
+:root:has(.toast-region > .toast) {
+  --toast-count: 1;
+}
+:root:has(.toast-region > .toast:nth-child(2)) {
+  --toast-count: 2;
+}
+:root:has(.toast-region > .toast:nth-child(3)) {
+  --toast-count: 3;
+}
 /* The attribute must win over component display values such as flex. */
 [hidden] {
   display: none !important;
@@ -53,6 +71,7 @@ a {
   flex-direction: column;
   margin: 0 auto;
   padding-inline: var(--page-gutter);
+  padding-bottom: var(--nav-clearance);
 }
 .boot {
   width: min(100%, 240px);
@@ -63,14 +82,11 @@ a {
   width: 100%;
   height: auto;
 }
+/* Icons come from one sprite and take the color of the surrounding text. */
 .icon {
-  width: 18px;
-  height: 18px;
+  display: inline-block;
+  width: var(--icon-size);
+  height: var(--icon-size);
   flex: none;
   vertical-align: middle;
-  filter: var(--icon-filter);
-}
-/* A failed icon keeps its space so neighboring text does not shift. */
-.icon-failed {
-  visibility: hidden;
 }

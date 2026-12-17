@@ -66,7 +66,7 @@ try {
   const email = `e2e-${Date.now()}-${Math.random().toString(16).slice(2)}@example.net`;
   const password = crypto.randomUUID() + crypto.randomUUID();
   await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page
     .getByRole("button", { name: "Create account", exact: true })
     .click();
@@ -398,7 +398,7 @@ try {
   });
   await respondent.goto(invitation);
   await respondent.getByLabel("Email address").fill(respondentEmail);
-  await respondent.getByLabel("Password").fill(password);
+  await respondent.getByLabel("Password", { exact: true }).fill(password);
   await respondent
     .getByRole("button", { name: "Sign in", exact: true })
     .click();

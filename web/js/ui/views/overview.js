@@ -8,7 +8,7 @@ import {
   statusBadge,
 } from "../components/cards.js";
 import { frame, head } from "../components/frame.js";
-import { button, lockControl } from "../components/icons.js";
+import { actionButton, linkButton, lockControl } from "../components/icons.js";
 import { toast } from "../components/toast.js";
 import { root } from "../dom.js";
 import { countText, esc, say } from "../format.js";
@@ -34,8 +34,8 @@ export function renderNoOrganization() {
   const hasMemberships = state.orgs.length > 0;
   frame(
     hasMemberships
-      ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open an organization. Check your membership status or contact an organization owner.", button("View membership status", "orgs"), "clock-3")}`
-      : `${head("Get started", "Create an organization, then invite people who can review responses.")}${emptyCard("No organization yet", "Organizations keep reviews, members, and roles together.", button("Create organization", "orgs"), "building-2")}`,
+      ? `${head("Organization access pending", "Your organizations appear here when membership is approved.")}${emptyCard("No approved organization yet", "Pending or revoked memberships cannot open an organization. Check your membership status or contact an organization owner.", linkButton("organization", "View membership status", "orgs"), "pending")}`
+      : `${head("Get started", "Create an organization, then invite people who can review responses.")}${emptyCard("No organization yet", "Organizations keep reviews, members, and roles together.", linkButton("create", "Create organization", "orgs"), "organization")}`,
     "Overview",
   );
 }
@@ -65,8 +65,10 @@ export async function loadOverview(isCurrent) {
   if (!isCurrent() || state.currentOrg?.id !== orgId) return;
   renderHome();
 }
+// Shown instead of a total that cannot be added up yet.
+export const NOT_COUNTED = "Not counted yet";
 export function aggregateCount(key, rows = state.reviews) {
-  if (state.reviewNext) return "Unavailable";
+  if (state.reviewNext) return NOT_COUNTED;
   let total = 0n;
   for (const row of rows) {
     const value = row[key];
@@ -75,21 +77,24 @@ export function aggregateCount(key, rows = state.reviews) {
     } else if (Number.isSafeInteger(value) && value >= 0) {
       total += BigInt(value);
     } else {
-      return "Unavailable";
+      return NOT_COUNTED;
     }
   }
   return String(total);
 }
+const plural = (count, one, many) => (count === "1" ? one : many);
+function reviewMetrics(r) {
+  const accepted = countText(r.accepted_count);
+  const issued = countText(r.issued_count);
+  return `${accepted === null ? "" : `<span>${accepted} ${plural(accepted, "response", "responses")} accepted</span>`}${issued === null ? "" : `<span>${issued} ${plural(issued, "permission", "permissions")} issued</span>`}`;
+}
 function reviewRow(r) {
   const mine = isReviewOwner(r);
-  const metrics =
-    mine && r.contentState !== "locked"
-      ? `<span>${countText(r.accepted_count)} accepted</span><span>${countText(r.issued_count)} issued</span>`
-      : "";
+  const metrics = mine && r.contentState !== "locked" ? reviewMetrics(r) : "";
   const completion =
     r.completedOnThisBrowser === true
-      ? "Completed on this browser"
-      : "No completion recorded here";
+      ? "You responded on this browser"
+      : "No response from this browser yet";
   const detail =
     r.contentState === "locked"
       ? "Review content is unavailable on this browser."
@@ -102,33 +107,53 @@ function reviewRow(r) {
     r.status === "published" &&
     r.contentState !== "locked" &&
     r.contentState !== "corrupt"
-      ? button(
+      ? linkButton(
+          "respond",
           "Respond",
           `respond/${encodeURIComponent(r.id)}`,
           "secondary small",
         )
       : "";
-  return `<article class="card review-row"><div class="review-info"><strong>${esc(r.contentState === "locked" || r.contentState === "corrupt" ? "Encrypted review" : r.title || "Untitled review")}</strong><small class="review-meta">${statusBadge(r.status)}${mine ? metrics : ""}${detail ? `<span>${esc(detail)}</span>` : ""}</small></div>${mine ? button("Manage", `review/${encodeURIComponent(r.id)}/${r.status === "draft" ? "edit" : "results"}`, "secondary small") : ""}${respond}</article>`;
+  const manage = mine
+    ? r.status === "draft"
+      ? linkButton(
+          "edit",
+          "Edit draft",
+          `review/${encodeURIComponent(r.id)}/edit`,
+          "secondary small",
+        )
+      : linkButton(
+          "responses",
+          "View responses",
+          `review/${encodeURIComponent(r.id)}/results`,
+          "secondary small",
+        )
+    : "";
+  const actions = manage + respond;
+  return `<article class="card review-row"><div class="review-info"><strong>${esc(r.contentState === "locked" || r.contentState === "corrupt" ? "Encrypted review" : r.title || "Untitled review")}</strong><small class="review-meta">${statusBadge(r.status)}${metrics}${detail ? `<span>${esc(detail)}</span>` : ""}</small></div>${actions ? `<div class="row-actions">${actions}</div>` : ""}</article>`;
 }
 function statGrid(creatorReviews) {
-  return `<div class="stat-grid">${statCard("Your reviews shown", String(creatorReviews.length))}${statCard("Accepted responses", aggregateCount("accepted_count", creatorReviews))}${statCard("Issued authorizations", aggregateCount("issued_count", creatorReviews))}</div>${state.reviewNext ? '<p class="stat-note">Totals appear once every review is loaded.</p>' : ""}`;
+  return `<div class="stack"><div class="stat-grid">${statCard("Reviews you created", String(creatorReviews.length))}${statCard("Accepted responses", aggregateCount("accepted_count", creatorReviews))}${statCard("Response permissions issued", aggregateCount("issued_count", creatorReviews))}</div>${state.reviewNext ? '<p class="stat-note">Totals appear once every review is loaded. Load more reviews to include them.</p>' : ""}</div>`;
 }
 function reviewList(canCreate) {
   if (!state.reviews.length)
     return emptyCard(
-      canCreate ? "Nothing here yet" : "No open reviews",
+      canCreate ? "No reviews yet" : "No open reviews",
       canCreate
         ? "Write a few questions, then publish them to your organization."
         : "Open reviews will appear here when your organization shares them.",
-      canCreate ? button("Create your first review", "review/new") : "",
+      canCreate
+        ? linkButton("create", "Create your first review", "review/new")
+        : "",
+      "reviews",
     );
-  return `<div class="review-list">${state.reviews.map(reviewRow).join("")}</div>${state.reviewNext ? `<button class="button secondary load-more" id="load-more-reviews">Load more reviews</button>` : ""}`;
+  return `<div class="stack">${state.reviews.map(reviewRow).join("")}</div>${state.reviewNext ? actionButton("loadMore", "Load more reviews", 'id="load-more-reviews"', "secondary load-more") : ""}`;
 }
 export function renderHome() {
   const creatorReviews = state.reviews.filter(isReviewOwner);
   const canCreate = canCreateReviews(state.currentOrg);
   frame(
-    `${head("Overview", "", canCreate ? button("New review", "review/new", "", "plus") : "")}${renderPendingResponses()}${canCreate ? statGrid(creatorReviews) : ""}<div class="section-row"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Reviews" : "Reviews to respond to"}</h2></div>${reviewList(canCreate)}`,
+    `${head("Overview", "", canCreate ? linkButton("create", "New review", "review/new") : "")}${renderPendingResponses()}${canCreate ? statGrid(creatorReviews) : ""}<section class="page-section" aria-labelledby="reviews-heading"><div class="section-head"><h2 class="section-title" id="reviews-heading" tabindex="-1">${canCreate ? "Reviews" : "Reviews to respond to"}</h2></div>${reviewList(canCreate)}</section>`,
     "Overview",
   );
   root
@@ -179,7 +204,7 @@ export async function loadMoreReviews(event) {
 export function renderPendingResponses() {
   if (state.pendingResponses === null) return "";
   if (!state.pendingResponses.length) return "";
-  return `<section class="pending-section"><h2 class="section-title">Responses to finish</h2><div class="review-list">${state.pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Response still processing</small><small class="help" role="status" data-pending-status="${esc(item.pendingId)}"></small></div><button class="button secondary small" data-pending="${esc(item.pendingId)}">Check status</button></article>`).join("")}</div></section>`;
+  return `<section class="page-section"><div class="section-head"><h2 class="section-title">Responses to finish</h2></div><div class="stack">${state.pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Response still processing</small><small class="help" role="status" data-pending-status="${esc(item.pendingId)}"></small></div><div class="row-actions">${actionButton("retry", "Check status", `data-pending="${esc(item.pendingId)}"`, "secondary small")}</div></article>`).join("")}</div></section>`;
 }
 export async function resumePending(pendingId, button) {
   const status = button

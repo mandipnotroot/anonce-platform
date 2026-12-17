@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../../app/index.js";
-import { emptyCard, errorCard } from "../components/cards.js";
+import { callout, emptyCard, errorCard } from "../components/cards.js";
 import { frame, head } from "../components/frame.js";
-import { bind, formError } from "../components/forms.js";
-import { button, renderButtonIcons } from "../components/icons.js";
+import { bind, formError, showFormError } from "../components/forms.js";
+import {
+  actionButton,
+  icon,
+  linkButton,
+  submitButton,
+} from "../components/icons.js";
 import { receiptHTML } from "../components/receipt.js";
 import { toast } from "../components/toast.js";
 import { esc, say } from "../format.js";
@@ -30,9 +35,9 @@ function answerControls(q, i) {
 }
 // What each party can and cannot see, in plain words. Stays closed by default;
 // the open-review limit and the tip about identifying details stay visible.
-const VISIBILITY_HELP = `<details class="visibility"><summary>Who can see what?</summary><div class="visibility-body"><p>Your response is submitted without account credentials.</p><ul><li><strong>Review creator:</strong> sees your answers and the day they were accepted, not your name or email. While the review is open they can read answers and see new ones arrive.</li><li><strong>Server operator:</strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered. They may also see network addresses and timing, which could be used to link you to a response.</li><li><strong>Keep in mind:</strong> your writing style, personal details or being in a very small group can still identify you. Anonce cannot prevent network or timing correlation, so it does not make you untraceable.</li></ul></div></details>`;
+const VISIBILITY_HELP = `<details class="disclosure"><summary>${icon("info", "disclosure-lead")}<span>Who can see what?</span>${icon("expand", "disclosure-chevron")}</summary><div class="disclosure-body"><p>Your response is submitted without account credentials.</p><ul><li><strong>Review creator:</strong> sees your answers and the day they were accepted, not your name or email. While the review is open they can read answers and see new ones arrive.</li><li><strong>Server operator:</strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered. They may also see network addresses and timing, which could be used to link you to a response.</li><li><strong>Keep in mind:</strong> your writing style, personal details or being in a very small group can still identify you. Anonce cannot prevent network or timing correlation, so it does not make you untraceable.</li></ul></div></details>`;
 function respondMarkup(r, questions) {
-  return `<section class="card response-card"><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}<form id="respond"><div class="alert"><p>You can respond only while the review is open and within its response limit.</p><p>Do not include details that could identify you.</p></div>${VISIBILITY_HELP}${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError(true)}<div class="form-actions"><button class="button" type="submit" data-busy="Sending…">Send response</button></div></form><div id="receipt"></div></section>`;
+  return `<section class="card card-stack response-card"><div><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}</div><form id="respond" class="response-form">${callout("info", "<p>You can respond only while the review is open and within its response limit.</p><p>Do not include details that could identify you.</p>")}${VISIBILITY_HELP}${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError()}<div class="form-actions">${submitButton("send", "Send response", "Sending…")}</div></form><div id="receipt"></div></section>`;
 }
 // A required "choose multiple" group has no native required rule, so its
 // validity is reported by hand.
@@ -69,13 +74,14 @@ function bindGroupValidation(questions) {
 function showReceipt(box, receipt) {
   document.querySelector("#respond").hidden = true;
   box.innerHTML = receiptHTML(receipt);
-  renderButtonIcons(box);
   document.querySelector("#receipt-heading")?.focus();
 }
 // The response is still being processed: offer a status check.
 function showPending(box, pendingId, isCurrent) {
-  box.innerHTML = `<div class="alert pending-alert"><p>Your response is still processing. You can return to this signed-in browser later and check its status.</p><p><button type="button" class="button secondary" id="retry">Check status</button> <span id="pending-state" role="status"></span></p></div>`;
-  renderButtonIcons(box);
+  box.innerHTML = callout(
+    "info",
+    `<p>Your response is still processing. You can return to this signed-in browser later and check its status.</p><p>${actionButton("retry", "Check status", 'id="retry"', "secondary")} <span id="pending-state" role="status"></span></p>`,
+  );
   document.querySelector("#respond").hidden = true;
   document.querySelector("#retry").onclick = async () => {
     const btn = document.querySelector("#retry"),
@@ -88,7 +94,6 @@ function showPending(box, pendingId, isCurrent) {
       if (!isCurrent()) return;
       if (x.status === "accepted") {
         box.innerHTML = receiptHTML(x.receipt);
-        renderButtonIcons(box);
         document.querySelector("#receipt-heading")?.focus();
       } else
         status.textContent = "Still processing. You can check again shortly.";
@@ -148,7 +153,7 @@ function bindResponseSubmit(id, questions, isCurrent) {
     } catch (e) {
       if (!isCurrent()) return;
       if (e?.code === "RESPONSE_TOO_LARGE") showResponseTooLarge(e);
-      else toast(say(e));
+      else showFormError(document.querySelector("#respond"), say(e));
       return;
     }
     const box = document.querySelector("#receipt");
@@ -166,6 +171,7 @@ export async function renderRespond(id, isCurrent) {
     frame(
       `${head("Respond", "")}${errorCard("This review is unavailable", "We couldn’t load this review. Try again shortly.")}`,
       "Respond",
+      "form",
     );
     toast(say(e));
     return;
@@ -176,15 +182,16 @@ export async function renderRespond(id, isCurrent) {
       `${head("Respond", "")}${emptyCard(
         "This review could not be opened",
         "Its content is locked or could not be verified for your membership.",
-        button("Back to overview", ""),
-        "triangle-alert",
+        linkButton("back", "Back to overview", ""),
+        "warning",
       )}`,
       "Respond",
+      "form",
     );
     return;
   }
   const questions = r.questions || [];
-  frame(respondMarkup(r, questions), "Respond");
+  frame(respondMarkup(r, questions), "Respond", "form");
   bindGroupValidation(questions);
   bindResponseSubmit(id, questions, isCurrent);
 }

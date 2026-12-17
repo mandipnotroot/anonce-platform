@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../../app/index.js";
-import { emptyCard, errorCard } from "../components/cards.js";
-import {
-  lockControl,
-  renderButtonIcons,
-  retryButton,
-} from "../components/icons.js";
+import { callout, emptyCard, errorCard } from "../components/cards.js";
+import { actionButton, lockControl, retryButton } from "../components/icons.js";
 import { toast } from "../components/toast.js";
 import { downloadBlob } from "../dom.js";
 import { esc, formatReceiptDate, say } from "../format.js";
 
-const LOAD_MORE =
-  '<button class="button secondary load-more" id="load-more-responses">Load more responses</button>';
+const LOAD_MORE = actionButton(
+  "loadMore",
+  "Load more responses",
+  'id="load-more-responses"',
+  "secondary load-more",
+);
 
 function answerText(value) {
   return value === undefined || value === null || value.length === 0
@@ -22,7 +22,11 @@ function responseCard(item, index, questions) {
   const answers = item.answers || [];
   const body =
     item.status === "invalid"
-      ? '<p class="alert alert-danger" role="status">This response could not be decrypted or validated.</p>'
+      ? callout(
+          "danger",
+          "This response could not be decrypted or validated.",
+          'role="status"',
+        )
       : questions
           .map((q) => {
             const answer = answers.find((a) => a.questionId === q.id);
@@ -36,7 +40,7 @@ function responseCard(item, index, questions) {
         `<div class="question-preview"><strong>Answer</strong><p class="answer-copy">${esc(Array.isArray(a.value) ? a.value.join(", ") : (a.value ?? ""))}</p></div>`,
     )
     .join("");
-  return `<article class="card form-card response-content-card"><div class="question-top"><strong>Response ${index + 1}</strong><span class="help">${item.acceptedAt ? esc(formatReceiptDate(item.acceptedAt)) : ""}</span></div>${body}${extra}</article>`;
+  return `<article class="card card-stack"><div class="question-top"><strong>Response ${index + 1}</strong><span class="help">${item.acceptedAt ? esc(formatReceiptDate(item.acceptedAt)) : ""}</span></div>${body}${extra}</article>`;
 }
 export function renderResponseResults(result, error, r) {
   if (error)
@@ -48,8 +52,8 @@ export function renderResponseResults(result, error, r) {
   const items = Array.isArray(result.items) ? result.items : [],
     questions = r.questions || [];
   if (!items.length)
-    return `${emptyCard("No responses yet", r.status === "draft" ? "Publish this review to start collecting responses." : "Accepted responses will appear here.")}${result.next ? LOAD_MORE : ""}`;
-  return `<div class="section-row"><div><h2 class="section-title" id="responses-heading" tabindex="-1">Responses</h2><p class="subtitle">${items.length} ${items.length === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div><div class="toolbar export-toolbar"><button class="button secondary small" data-icon="download" id="export-json">Export JSON</button><button class="button secondary small" data-icon="download" id="export-csv">Export CSV</button></div></div><div class="review-list">${items.map((item, index) => responseCard(item, index, questions)).join("")}</div>${result.next ? LOAD_MORE : ""}`;
+    return `${emptyCard("No responses yet", r.status === "draft" ? "Publish this review to start collecting responses." : "Accepted responses will appear here.", "", "responses")}${result.next ? LOAD_MORE : ""}`;
+  return `<div class="section-head"><div><h2 class="section-title" id="responses-heading" tabindex="-1">Responses</h2><p class="subtitle">${items.length} ${items.length === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div><div class="toolbar">${actionButton("download", "Export JSON", 'id="export-json"', "secondary small")}${actionButton("download", "Export CSV", 'id="export-csv"', "secondary small")}</div></div><div class="stack">${items.map((item, index) => responseCard(item, index, questions)).join("")}</div>${result.next ? LOAD_MORE : ""}`;
 }
 export function bindResponseExports(id, isCurrent) {
   for (const [fmt, idbtn] of [
@@ -90,7 +94,6 @@ export function createLoadMoreResponses({ id, review, result, isCurrent }) {
       };
       const panel = document.querySelector("#response-results");
       panel.innerHTML = renderResponseResults(loaded, "", review);
-      renderButtonIcons(panel);
       bindResponseExports(id, isCurrent);
       const more = panel.querySelector("#load-more-responses");
       more?.addEventListener("click", loadMoreResponses);

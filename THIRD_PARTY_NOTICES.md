@@ -9,8 +9,10 @@
   recorded in `package-lock.json` and their distributions.
 - The self-hosted Geist variable font is licensed under SIL Open Font
   License 1.1; its license text ships in `web/assets/licenses/GEIST-LICENSE.txt`.
-- Self-hosted Lucide SVG icons are licensed under ISC; each icon retains its
-  `lucide-static` license header. The license text ships in `web/assets/licenses/LUCIDE-LICENSE.txt`.
+- Self-hosted Lucide SVG icons are licensed under ISC. They are copied from the
+  pinned `lucide-static` package into one sprite, `web/assets/icons.svg`, whose
+  header names the package, its version and the license. The license text ships
+  in `web/assets/licenses/LUCIDE-LICENSE.txt`.
 - Source package versions are pinned in `package-lock.json`.
 
 ## idb 8.0.4

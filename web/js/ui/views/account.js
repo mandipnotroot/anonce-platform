@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../../app/index.js";
 import { frame, head } from "../components/frame.js";
-import { bind, formError } from "../components/forms.js";
-import { lockControl, renderButtonIcons } from "../components/icons.js";
+import { callout } from "../components/cards.js";
+import { bind, formError, passwordField } from "../components/forms.js";
+import {
+  actionButton,
+  lockControl,
+  submitButton,
+} from "../components/icons.js";
 import {
   bindRecoveryPhraseTools,
   protectRecoveryPhrase,
@@ -14,8 +19,11 @@ import { go, isCurrentLoadState, load, routeHash } from "../navigation.js";
 import { state } from "../state.js";
 import { renderAuth } from "./auth.js";
 
+function sectionTitle(text) {
+  return `<h2 class="section-title">${text}</h2>`;
+}
 function accountMarkup() {
-  return `${head("Account & recovery", state.session.email ? `Signed in as ${state.session.email}` : "")}<section class="card form-card"><h2 class="section-title">Change password</h2><form id="password" class="form-spaced"><div class="field"><label>Current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div><div class="field"><label>New password</label><input type="password" name="newPassword" minlength="12" required autocomplete="new-password"><p class="help">At least 12 characters.</p></div>${formError()}<button class="button" type="submit" data-busy="Updating…">Update password</button></form></section><section class="card form-card"><h2 class="section-title">Recovery phrase</h2><p class="subtitle">Replacing it disables your old phrase.</p><form id="rotate" class="form-spaced"><div class="field"><label>Confirm with current password</label><input type="password" name="currentPassword" required autocomplete="current-password"></div>${formError()}<button class="button secondary" type="submit" data-busy="Replacing…">Replace recovery phrase</button></form><div id="new-phrase"></div></section><section class="card form-card account-row"><div><h2 class="section-title">Sign out</h2><p class="subtitle">You will need your password to sign in again.</p></div><button id="logout" class="button secondary">Sign out</button></section>`;
+  return `${head("Account & recovery", state.session.email ? `Signed in as ${state.session.email}` : "")}<section class="card card-stack">${sectionTitle("Change password")}<form id="password" class="form">${passwordField({ id: "current-password", name: "currentPassword", label: "Current password", autocomplete: "current-password" })}${passwordField({ id: "new-password", name: "newPassword", label: "New password", autocomplete: "new-password", minlength: 12, help: "At least 12 characters." })}${formError()}<div class="form-actions">${submitButton("password", "Update password", "Updating…")}</div></form></section><section class="card card-stack"><div>${sectionTitle("Recovery phrase")}<p class="subtitle">Replacing it disables your old phrase.</p></div><form id="rotate" class="form">${passwordField({ id: "rotate-password", name: "currentPassword", label: "Confirm with current password", autocomplete: "current-password" })}${formError()}<div class="form-actions">${submitButton("recovery", "Replace recovery phrase", "Replacing…", "secondary")}</div></form><div id="new-phrase" hidden></div></section><section class="card account-row"><div>${sectionTitle("Sign out")}<p class="subtitle">You will need your password to sign in again.</p></div>${actionButton("signOut", "Sign out", 'id="logout"', "secondary")}</section>`;
 }
 export async function changePassword(fd, form) {
   // The request outlives the page: remember which render it belongs to.
@@ -44,14 +52,17 @@ export async function changePassword(fd, form) {
 }
 function showRotatedPhrase(words, signedIn) {
   const area = document.querySelector("#new-phrase");
-  area.innerHTML = `<div class="alert"><strong>Save your new phrase now.</strong> The old phrase is replaced. Copies and downloaded files are sensitive recovery credentials.</div>${recoveryPhrasePanel(words, "rotated-recovery")}<label class="check"><input id="rotated-saved" type="checkbox"> I saved my new 12-word phrase somewhere safe.</label>`;
-  renderButtonIcons(area);
+  area.className = "card-stack";
+  area.hidden = false;
+  area.innerHTML = `${callout("warning", "<strong>Save your new phrase now.</strong> The old phrase is replaced. Copies and downloaded files are sensitive recovery credentials.")}${recoveryPhrasePanel(words, "rotated-recovery")}<label class="check"><input id="rotated-saved" type="checkbox"> I saved my new 12-word phrase somewhere safe.</label>`;
   bindRecoveryPhraseTools(words, "rotated-recovery");
   document.querySelector("#rotated-saved").onchange = (e) => {
     if (e.target.checked && e.target.isConnected && state.phrase) {
       state.phrase = null;
-      document.querySelector("#new-phrase").innerHTML =
-        '<div class="notice">Recovery phrase hidden. Keep your saved copy private.</div>';
+      document.querySelector("#new-phrase").innerHTML = callout(
+        "info",
+        "Recovery phrase hidden. Keep your saved copy private.",
+      );
       if (!signedIn) {
         toast("Sign in with your current password to continue.", "success");
         go("/login");
@@ -60,7 +71,7 @@ function showRotatedPhrase(words, signedIn) {
   };
 }
 export async function rotatePhrase(fd) {
-  if (state.phrase && !protectRecoveryPhrase()) return;
+  if (state.phrase && !(await protectRecoveryPhrase())) return;
   const r = await api.rotateRecovery({
     currentPassword: fd.get("currentPassword"),
   });
@@ -83,8 +94,10 @@ export async function rotatePhrase(fd) {
   renderAuth("recover");
 }
 export async function signOut(event) {
-  if (!protectRecoveryPhrase()) return;
-  const unlock = lockControl(event.currentTarget, "Signing out…");
+  // The event's target is gone once the dialog has been answered.
+  const control = event.currentTarget;
+  if (!(await protectRecoveryPhrase())) return;
+  const unlock = lockControl(control, "Signing out…");
   try {
     await api.logout();
     state.session = null;
@@ -96,7 +109,7 @@ export async function signOut(event) {
   }
 }
 export function renderAccount() {
-  frame(accountMarkup(), "Account");
+  frame(accountMarkup(), "Account", "form");
   bind("#password", changePassword);
   bind("#rotate", rotatePhrase);
   document.querySelector("#logout").onclick = signOut;

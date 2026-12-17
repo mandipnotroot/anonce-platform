@@ -46,12 +46,15 @@ export const isCurrentLoadState = (requestId, requestedHash) =>
     currentRequestId: state.loadGeneration,
     currentHash: routeHash(),
   });
-// Leaving a page that shows an unsaved recovery phrase needs confirmation;
-// a cancelled change restores the previous address.
-export function onHashChange() {
-  if (state.phrase && !protectRecoveryPhrase()) {
+// Leaving a page that shows an unsaved recovery phrase needs confirmation.
+// The address is put back first so the phrase stays on screen while the
+// visitor decides; it moves on only after they choose to discard the phrase.
+export async function onHashChange() {
+  if (state.phrase) {
+    const target = location.hash;
     history.replaceState(null, "", state.acknowledgedPhraseHash);
-    return;
+    if (!(await protectRecoveryPhrase())) return;
+    history.replaceState(null, "", target);
   }
   state.acknowledgedPhraseHash = location.hash;
   load();

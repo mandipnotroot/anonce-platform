@@ -21,10 +21,10 @@
   --blue-hover: #064b50;
   --button-secondary: #fff;
   --button-ink: #fff;
-  --button-icon-filter: brightness(0) invert(1);
-  --secondary-icon-filter: brightness(0) saturate(100%) invert(19%) sepia(10%)
-    saturate(1120%) hue-rotate(160deg) brightness(94%);
   --danger: #a13030;
+  --danger-solid: #a13030;
+  --danger-solid-hover: #842525;
+  --danger-solid-ink: #fff;
   --soft: #f2f5f7;
   --shadow: 0 1px 2px #172a3a0a, 0 6px 20px #172a3a0a;
   --shadow-raised: 0 8px 32px #172a3a26;
@@ -36,6 +36,8 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-10: 40px;
+  --icon-size: 1.125rem;
+  --icon-size-small: 1rem;
   --radius-control: 10px;
   --radius-card: 16px;
   --text-xs: 12px;
@@ -50,6 +52,20 @@
   /* Page columns: the header bar spans the window, its content matches .shell. */
   --page-max: 1248px;
   --page-gutter: var(--space-10);
+  /* Content widths: sign-in and invitation, forms and review pages, lists. */
+  --width-narrow: 460px;
+  --width-form: 760px;
+  --width-wide: 1000px;
+  /* Vertical rhythm between page sections. */
+  --section-gap: var(--space-8);
+  --card-padding: var(--space-6);
+  --header-height: 72px;
+  /* Height of the bottom navigation bar below the wide-screen layout. */
+  --nav-height: 64px;
+  --nav-clearance: 0px;
+  /* Room for one stacked notification: sized for its longest wrapped message. */
+  --toast-slot: 5rem;
+  --stack-gap: var(--space-4);
   --layer-header: 30;
   --layer-nav: 50;
   --layer-toast: 100;
@@ -67,11 +83,6 @@
   --status-closed-bg: #f0e8fb;
   --status-closed-line: #8a67aa;
   --status-neutral-line: #71808b;
-  --danger-icon-filter: brightness(0) saturate(100%) invert(23%) sepia(49%)
-    saturate(2200%) hue-rotate(338deg) brightness(88%);
-  --icon-filter: var(--accent-icon-filter);
-  --accent-icon-filter: brightness(0) saturate(100%) invert(29%) sepia(24%)
-    saturate(1060%) hue-rotate(132deg) brightness(91%);
   font-family: Geist, system-ui, sans-serif;
   font-size: var(--text-body);
   line-height: 1.55;
@@ -88,12 +99,11 @@
     --blue: #2dd4bf;
     --blue-hover: #5eead4;
     --button-ink: #102321;
-    --button-icon-filter: brightness(0) saturate(100%) invert(10%) sepia(28%)
-      saturate(855%) hue-rotate(128deg) brightness(95%);
-    --secondary-icon-filter: brightness(0) saturate(100%) invert(87%) sepia(13%)
-      saturate(184%) hue-rotate(153deg) brightness(98%);
     --button-secondary: #29262e;
     --danger: #ffb3ac;
+    --danger-solid: #ffb3ac;
+    --danger-solid-hover: #ffc9c4;
+    --danger-solid-ink: #3b0d0a;
     --soft: #242129;
     --shadow: 0 1px 2px #0003, 0 6px 20px #0002;
     --status-positive-ink: #a8e5bf;
@@ -109,14 +119,30 @@
     --status-closed-bg: #38294d;
     --status-closed-line: #9a7bbb;
     --status-neutral-line: #697780;
-    --danger-icon-filter: brightness(0) saturate(100%) invert(80%) sepia(19%)
-      saturate(1300%) hue-rotate(309deg) brightness(105%);
-    --icon-filter: var(--accent-icon-filter);
-    --accent-icon-filter: brightness(0) saturate(100%) invert(76%) sepia(72%)
-      saturate(438%) hue-rotate(117deg) brightness(99%);
   }
   ::selection {
     background: var(--blue);
     color: var(--button-ink);
+  }
+}
+/* Layout tokens change with the window; components read them and do not
+   repeat breakpoints for spacing, target size or clearance. */
+@media (max-width: 900px) {
+  :root {
+    --page-gutter: var(--space-6);
+  }
+}
+@media (max-width: 640px) {
+  :root {
+    --target-size: 48px;
+    --text-heading: 20px;
+    --page-gutter: var(--space-4);
+    --section-gap: var(--space-6);
+    --card-padding: var(--space-5);
+    --toast-slot: 10rem;
+  }
+  /* Only signed-in pages have the bottom bar. */
+  :root:has(body.has-nav) {
+    --nav-clearance: calc(var(--nav-height) + env(safe-area-inset-bottom));
   }
 }
