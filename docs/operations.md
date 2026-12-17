@@ -5,7 +5,6 @@
 For a complete local setup with Caddy-issued HTTPS, start with the
 [quickstart](getting-started.md). This page
 covers configuration, public domains, troubleshooting, and optional backups.
-Use synthetic data; see [security limitations](https://github.com/mandipnotroot/anonce-platform/blob/main/SECURITY.md#security-limitations).
 
 | Prerequisite    | Contract                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |

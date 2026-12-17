@@ -241,7 +241,6 @@ Credential-free transport does not prevent network/timing correlation.
   - Count changes while a review is open reveal arrival times, because creators can read answers live.
   - Backups, WAL, and not-yet-vacuumed storage may retain deleted rows ([operations](operations.md#backup-and-restore)).
 - This does not hide network IP/timing correlation, tiny anonymity sets, malicious served JavaScript, operator access, issuer minting or server-CA substitution.
-- Independent security review is optional; no completed audit is claimed.
 - Rotating a recovery phrase does not revoke compromised encrypted snapshots: full compromise repair requires a new vault key, object re-encryption and membership-key rotation.
 
 ## Product limits

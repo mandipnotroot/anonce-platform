@@ -46,8 +46,6 @@ reduces linkability but does not eliminate it; see the
   database row order and transaction IDs (`xmin`, `ctid`) can link them;
   backups, WAL and not-yet-vacuumed storage may retain deleted rows; count
   changes while a review is open reveal arrival times.
-- Anonce has no completed independent security audit and no production-readiness
-  assurance. Use synthetic data only.
 
 See [architecture and trust boundaries](architecture.md) and the
 [security policy](https://github.com/mandipnotroot/anonce-platform/blob/main/SECURITY.md#security-limitations).

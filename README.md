@@ -32,11 +32,6 @@ Submission records carry no member identity, and answers are encrypted to the
 review creator. This reduces linkability but does not eliminate it; see the
 [limitations](#trust-model-and-limitations).
 
-> [!WARNING]
-> Anonce is released (v0.1.0) but has no completed independent security audit
-> and no production-readiness assurance. Use synthetic data only. See the
-> [security limitations](SECURITY.md#security-limitations).
-
 ## Features
 
 - Register, unlock an encrypted vault, and save a 12-word recovery phrase.

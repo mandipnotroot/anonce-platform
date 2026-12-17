@@ -2,8 +2,6 @@
 
 # Getting started
 
-Use synthetic data only; see [security limitations](https://github.com/mandipnotroot/anonce-platform/blob/main/SECURITY.md#security-limitations).
-
 ## Quickstart: disposable local HTTPS
 
 This walkthrough uses Debian/Ubuntu Linux with rootful Docker. Install Docker
