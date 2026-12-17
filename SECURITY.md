@@ -5,8 +5,6 @@
 ## Supported versions
 
 - Security fixes target the latest release, v0.1.0. No production version is supported.
-- Do not use Anonce for sensitive production data. No independent security audit
-  or production-readiness assurance is claimed.
 
 ## Reporting a vulnerability
 
@@ -47,5 +45,4 @@
   [protocol](docs/protocol.md), and [deployment guidance](docs/operations.md)
   for security assumptions and limitations.
 - [Verification checks](CONTRIBUTING.md#verification-checks) document test coverage,
-  not a completed audit or production approval. Independent security review is
-  optional and no completed audit is claimed.
+  not a guarantee of security.

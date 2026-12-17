@@ -160,7 +160,7 @@ Required standards:
   you need. The required-test flag also fails if this URL is missing.
 - The separate container job validates the shared Compose configuration with local and public hostnames and builds
   application and proxy images without publishing or starting the deployment.
-- These jobs do not establish a live HTTPS deployment or an independent security audit.
+- These jobs do not establish a live HTTPS deployment.
 
 Select focused positive and negative tests for each change:
 
@@ -178,8 +178,8 @@ Select focused positive and negative tests for each change:
 - Deployment or privacy boundaries: check anonymous credential omission,
   identifying-log prevention, HTTPS/cookies/CSP, and runtime key permissions.
 
-Independent security review and backup/restore exercises are optional, not
-prerequisites for running the platform or publishing a version. Use
+Backup/restore exercises are optional, not prerequisites for running the
+platform or publishing a version. Use
 [backup and restore](docs/operations.md#backup-and-restore) when you need to
 preserve deployment data. Describe actual check results and limitations; do not
 claim an audit or production readiness without evidence.
