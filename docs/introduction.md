@@ -9,6 +9,31 @@ carry no member identity, and answers are encrypted to the review creator. This
 reduces linkability but does not eliminate it; see the
 [limitations](#trust-assumptions-and-limits).
 
+## Demo
+
+<video controls preload="metadata" playsinline poster="media/anonce-demo-poster.webp" width="100%" aria-label="Anonce demo: a member answers a review, sends it without credentials, gets a signed receipt, and the review creator reads the decrypted answers.">
+  <source src="media/anonce-demo.mp4" type="video/mp4">
+  <a href="media/anonce-demo.mp4">Download the demo video (MP4, 1080p)</a>.
+</video>
+
+<sub>21 seconds, with sound. Demo data is fictional. Music: “Happy Beats /
+Business Moves Vol. 1” by Sascha Ende, [ende.app](https://ende.app/en)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), trimmed and mixed
+with sound effects.</sub>
+
+## A quick tour
+
+<table>
+  <tr>
+    <td width="50%"><img src="media/who-can-see.webp" alt="Know who can see what, before you send: the response page explains what the review creator and the server operator can see, and what can still identify you."></td>
+    <td width="50%"><img src="media/answer.webp" alt="Answer in your own words: single choice, multiple choice, or free text questions on desktop and phone."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="media/receipt.webp" alt="Proof it arrived, not what you said: a verified, signed receipt confirms the response was accepted without revealing its content."></td>
+    <td width="50%"><img src="media/creator-reads.webp" alt="Only the review creator decrypts answers: the creator's Responses tab with decrypted answers and JSON and CSV export."></td>
+  </tr>
+</table>
+
 ## Who it is for
 
 - Teams and communities that need feedback from a known set of members

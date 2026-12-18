@@ -29,8 +29,9 @@
 - The README was reworked as an open-source project overview, and the documents
   in `docs/` were updated to the current behavior and organized into a book with
   an introduction, getting started guide, HTTP API page and project page.
-  It opens with a product banner and a four-screenshot tour stored in
-  `.github/readme/`.
+  It opens with a product banner, a demo video and a four-screenshot tour;
+  the video plays on the documentation site's introduction page, and all media
+  is stored in `docs/media/`.
 - The interface was reworked for consistency. All icons come from one sprite
   and take the surrounding text color; each icon has one meaning, and the same
   action uses the same icon, label and button style on every screen. Pages use

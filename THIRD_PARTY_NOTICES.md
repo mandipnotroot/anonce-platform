@@ -18,6 +18,14 @@
   [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:AGPLv3_Logo.svg),
   which also notes that it may be subject to trademark restrictions. It is an
   unmodified copy and is not covered by this project's license.
+- The demo video, `docs/media/anonce-demo.mp4`, contains an excerpt of
+  “Happy Beats / Business Moves Vol. 1” by Sascha Ende
+  ([ende.app](https://ende.app/en)), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The excerpt is
+  trimmed, faded and mixed with sound effects. The music is not covered by this
+  project's license. Sound effects are CC0: UI clicks and impacts by Kenney
+  ([kenney.nl](https://kenney.nl)) and keypresses from “Keyboard Soundpack #1”
+  by unicae_games ([OpenGameArt](https://opengameart.org)).
 - Source package versions are pinned in `package-lock.json`.
 
 ## idb 8.0.4

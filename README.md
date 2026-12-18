@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <h1 align="center">
-  <img src=".github/readme/hero.webp" alt="Anonce: Say what you really think. Without your name on it. Private, anonymous feedback for verified members. Self-hosted, open source, AGPL-3.0. Shown in a desktop browser and on a phone." width="100%">
+  <img src="docs/media/hero.webp" alt="Anonce: Say what you really think. Without your name on it. Private, anonymous feedback for verified members. Self-hosted, open source, AGPL-3.0. Shown in a desktop browser and on a phone." width="100%">
 </h1>
 
 <p align="center">
@@ -26,16 +26,29 @@ Submission records carry no member identity, and answers are encrypted to the
 review creator. This reduces linkability but does not eliminate it; see the
 [limitations](#trust-model-and-limitations).
 
+## Demo
+
+<p align="center">
+  <a href="https://mandipnotroot.github.io/anonce-platform/#demo"><img src="docs/media/anonce-demo-play.webp" alt="Play the 21-second Anonce demo: a member answers a review, sends it without credentials, gets a signed receipt, and the review creator reads the decrypted answers." width="100%"></a>
+</p>
+
+<p align="center">
+  <a href="https://mandipnotroot.github.io/anonce-platform/#demo">Watch with sound on the documentation site</a> ·
+  <a href="docs/media/anonce-demo.mp4">Download MP4 (1080p, 6.4 MB)</a>
+</p>
+
+<p align="center"><sub>Music: “Happy Beats / Business Moves Vol. 1” by Sascha Ende, <a href="https://ende.app/en">ende.app</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), trimmed and mixed with sound effects.</sub></p>
+
 ## A quick tour
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/readme/who-can-see.webp" alt="Know who can see what, before you send: the response page explains what the review creator and the server operator can see, and what can still identify you."></td>
-    <td width="50%"><img src=".github/readme/answer.webp" alt="Answer in your own words: single choice, multiple choice, or free text questions on desktop and phone."></td>
+    <td width="50%"><img src="docs/media/who-can-see.webp" alt="Know who can see what, before you send: the response page explains what the review creator and the server operator can see, and what can still identify you."></td>
+    <td width="50%"><img src="docs/media/answer.webp" alt="Answer in your own words: single choice, multiple choice, or free text questions on desktop and phone."></td>
   </tr>
   <tr>
-    <td width="50%"><img src=".github/readme/receipt.webp" alt="Proof it arrived, not what you said: a verified, signed receipt confirms the response was accepted without revealing its content."></td>
-    <td width="50%"><img src=".github/readme/creator-reads.webp" alt="Only the review creator decrypts answers: the creator's Responses tab with decrypted answers and JSON and CSV export."></td>
+    <td width="50%"><img src="docs/media/receipt.webp" alt="Proof it arrived, not what you said: a verified, signed receipt confirms the response was accepted without revealing its content."></td>
+    <td width="50%"><img src="docs/media/creator-reads.webp" alt="Only the review creator decrypts answers: the creator's Responses tab with decrypted answers and JSON and CSV export."></td>
   </tr>
 </table>
 
