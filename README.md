@@ -1,14 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="web/assets/branding/anonce-logo-on-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="web/assets/branding/anonce-logo-on-light.svg">
-    <img src="web/assets/branding/anonce-logo.svg" alt="Anonce — private, anonymous feedback for verified members" width="300" height="96">
-  </picture>
+  <img src=".github/readme/hero.webp" alt="Anonce: Say what you really think. Without your name on it. Private, anonymous feedback for verified members. Self-hosted, open source, AGPL-3.0. Shown in a desktop browser and on a phone." width="100%">
 </h1>
-
-<p align="center">Private, anonymous feedback for verified members.</p>
 
 <p align="center">
   <a href="https://github.com/mandipnotroot/anonce-platform/actions/workflows/ci.yml"><img src="https://github.com/mandipnotroot/anonce-platform/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow status"></a>
@@ -31,6 +25,21 @@ members answer with blind-signed authorizations, sent without credentials.
 Submission records carry no member identity, and answers are encrypted to the
 review creator. This reduces linkability but does not eliminate it; see the
 [limitations](#trust-model-and-limitations).
+
+## A quick tour
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/readme/who-can-see.webp" alt="Know who can see what, before you send: the response page explains what the review creator and the server operator can see, and what can still identify you."></td>
+    <td width="50%"><img src=".github/readme/answer.webp" alt="Answer in your own words: single choice, multiple choice, or free text questions on desktop and phone."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/readme/receipt.webp" alt="Proof it arrived, not what you said: a verified, signed receipt confirms the response was accepted without revealing its content."></td>
+    <td width="50%"><img src=".github/readme/creator-reads.webp" alt="Only the review creator decrypts answers: the creator's Responses tab with decrypted answers and JSON and CSV export."></td>
+  </tr>
+</table>
+
+<sub>Screenshots use fictional demo data.</sub>
 
 ## Features
 
