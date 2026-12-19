@@ -26,7 +26,7 @@
     "@noble/curves": "2.5.0",
     "@noble/hashes": "2.5.0",
     "@peculiar/x509": "3.1.0",
-    "@scure/bip39": "2.4.0",
+    "@scure/bip39": "2.5.0",
     "hash-wasm": "4.13.0",
     "idb": "8.0.4",
     "reflect-metadata": "0.2.2"
