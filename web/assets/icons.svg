@@ -1,4 +1,4 @@
-<!-- Icon sprite. Icons are from lucide-static v1.88.0 (ISC); see licenses/LUCIDE-LICENSE.txt.
+<!-- Icon sprite. Icons are from lucide-static v1.93.0 (ISC); see licenses/LUCIDE-LICENSE.txt.
      Each symbol holds the child elements of icons/<id>.svg from that package, so icons take the surrounding text color.
      Render with <svg class="icon"><use href="./assets/icons.svg#id"/></svg>; web/js/ui/components/icons.js names every icon in use. -->
 <svg xmlns="http://www.w3.org/2000/svg">
