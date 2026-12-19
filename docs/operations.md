@@ -89,10 +89,8 @@ intend to supply different reviewed initialization scripts.
 
 The `*_FILE` variables are host paths consumed by Compose, which mounts each file as a
 Compose secret (`db_admin_password`, `db_member_password`, `db_anon_password`,
-`database_url`, `anon_database_url`, `server_key`). Earlier plain variables
-(`POSTGRES_PASSWORD`, `ANONCE_MEMBER_DB_PASSWORD`, `ANONCE_ANON_DB_PASSWORD`,
-`DATABASE_URL`, `ANON_DATABASE_URL`) are no longer read by `compose.yaml`; unlike
-environment variables, secret files do not appear in `docker inspect`.
+`database_url`, `anon_database_url`, `server_key`). Secret contents are not exposed
+in `docker inspect`, but host paths and mount metadata remain visible.
 
 #### Secrets
 

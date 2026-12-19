@@ -38,5 +38,5 @@ export {
   lookupReceipt,
 } from "./receipts.js";
 // Limits are those the server published and crypto accepted.
-export const getLimits = () => C.getLimits();
+export const getLimits = C.getLimits;
 export const MAX_TITLE_BYTES = C.MAX_TITLE_BYTES;
