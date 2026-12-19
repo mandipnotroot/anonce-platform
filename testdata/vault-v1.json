@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "deployment_id_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "account_id_hex": "404142434445464748494a4b4c4d4e4f",
+  "wrapper": {
+    "kind": "password",
+    "metadata_hash_hex": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    "wrap_key_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+    "master_key_hex": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+    "object": {
+      "v": 1,
+      "id": "ICEiIyQlJicoKSorLC0uLw",
+      "nonce": "YABIq0c1kx_BEQJH",
+      "ciphertext": "aNNUITFbvW9HHAkENUIJXwxGZrCah4HTKa8cRbATwFxGRX9E6-x_4jUkrqqdjHxy"
+    }
+  },
+  "vault_object": {
+    "master_key_hex": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+    "plaintext_utf8": "{\"vault\":\"object\"}",
+    "object": {
+      "v": 1,
+      "id": "gIGCg4SFhoeIiYqLjI2Ojw",
+      "revision": "7",
+      "nonce": "jvmL_2viOQ6GGBHf",
+      "ciphertext": "ef0Xui_Jy74F4m9KZyzqbGySC8W2pWPtIFq4DM42babiAw"
+    }
+  }
+}

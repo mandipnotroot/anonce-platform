@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,15 +16,31 @@ const (
 	purgeReviewPage = 20
 	purgeMaxBatches = 200
 	purgeTimeout    = 30 * time.Second
+	// Atomic scrubs copy potentially large reviews twice. These are operational
+	// bounds, not a throughput guarantee: disk capacity and speed still matter.
+	scrubTimeout = 35 * time.Minute
+	// VACUUM may take far longer than a purge pass; it gets its own bounds.
+	vacuumTimeout          = 6 * time.Minute
+	vacuumStatementTimeout = "5min"
 )
+
+// vacuumPending records that a scrub committed, or a VACUUM failed, and the
+// tables still need a VACUUM (FREEZE). It is process-local: after a restart
+// autovacuum is the backstop.
+var vacuumPending atomic.Bool
 
 // purgeClosedReviews deletes the issuance rows of closed reviews (state
 // 'closed', or published with closes_at in the past) together with the pending
-// vault objects they created. It runs last in a cleanup pass with its own
+// vault objects they created, then scrubs the review (see scrubReview) and
+// vacuums. It runs last in a cleanup pass with its own
 // timeout so it cannot starve the other steps. A failing review never stops
 // the others, and at most one generic failure line is logged per pass.
 func (s *Server) purgeClosedReviews(parent context.Context) {
-	ctx, cancel := context.WithTimeout(parent, purgeTimeout)
+	s.purgeClosedReviewsWithBudget(parent, purgeTimeout)
+}
+
+func (s *Server) purgeClosedReviewsWithBudget(parent context.Context, batchBudget time.Duration) {
+	ctx, cancel := context.WithTimeout(parent, batchBudget)
 	defer cancel()
 	budget, after, failed := purgeMaxBatches, "", false
 	for budget > 0 {
@@ -36,24 +53,32 @@ func (s *Server) purgeClosedReviews(parent context.Context) {
 			if budget <= 0 || ctx.Err() != nil {
 				break
 			}
-			if e := s.purgeReview(ctx, id, &budget); e != nil && !failed {
+			e := s.purgeReview(ctx, id, &budget)
+			if e == nil {
+				e = s.scrubReview(parent, id)
+			}
+			if e != nil && !failed {
 				failed = true
 				logCleanupFailure(parent, "purge")
 			}
 		}
 		if len(ids) < purgeReviewPage || ctx.Err() != nil {
-			return
+			break
 		}
 		after = ids[len(ids)-1]
 	}
+	if vacuumPending.Load() && parent.Err() == nil {
+		s.vacuumAfterScrub(parent)
+	}
 }
 
-// purgeCandidates pages closed reviews that still have issuances, by id, so a
-// review whose rows cannot be purged this pass never hides later reviews.
+// purgeCandidates pages closed reviews that still have issuances or have not
+// been scrubbed, by id, so a review whose rows cannot be purged this pass never
+// hides later reviews.
 func (s *Server) purgeCandidates(ctx context.Context, after string) ([]string, error) {
 	rows, e := s.member.Query(ctx, `SELECT r.id FROM member.reviews r
  WHERE r.id>$1 AND (r.state='closed' OR (r.state='published' AND r.closes_at<=$2))
- AND EXISTS(SELECT 1 FROM member.issuances i WHERE i.review_id=r.id)
+ AND (NOT r.purged OR EXISTS(SELECT 1 FROM member.issuances i WHERE i.review_id=r.id))
  ORDER BY r.id LIMIT $3`, after, time.Now().Unix(), purgeReviewPage)
 	if e != nil {
 		return nil, e
@@ -117,8 +142,8 @@ func (s *Server) purgeBatchOf(ctx context.Context, review, member, request strin
 		return 0, last, nil
 	}
 	// Keys only: the large jsonb values stay in the database.
-	rows, e := tx.Query(ctx, `SELECT i.membership_id,i.request_id,m.account_id,COALESCE(i.pending_object->>'id','')
- FROM member.issuances i JOIN member.memberships m ON m.id=i.membership_id
+	rows, e := tx.Query(ctx, `SELECT i.membership_id,i.request_id,COALESCE(m.account_id,''),COALESCE(i.pending_object->>'id','')
+ FROM member.issuances i LEFT JOIN member.memberships m ON m.id=i.membership_id
  WHERE i.review_id=$1 AND (i.membership_id,i.request_id)>($2,$3)
  ORDER BY i.membership_id,i.request_id LIMIT $4`, review, member, request, purgeBatch)
 	if e != nil {
@@ -177,4 +202,118 @@ func (s *Server) purgeBatchOf(ctx context.Context, review, member, request strin
 		return 0, last, e
 	}
 	return len(members), last, nil
+}
+
+// scrubReview runs once a closed review has no issuances left. In one
+// transaction it closes the review for the anonymous writer, re-inserts every
+// submission row of the review so all share one new xmin (removing the
+// transaction-id adjacency between submissions and the rows written next to them
+// at issuance), and clears the issuer private key. The review row lock is taken
+// first and never waited for; the anon.reviews update comes before the
+// submissions rewrite so it serialises with accept_submission, which holds that
+// row lock while inserting. Reviews that are open, already scrubbed, locked, or
+// that gained issuances are left for a later pass.
+func (s *Server) scrubReview(ctx context.Context, review string) error {
+	ctx, cancel := context.WithTimeout(ctx, scrubTimeout)
+	defer cancel()
+	tx, e := s.member.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	// Transaction-local settings cannot leak into the request pool. Keep lock
+	// waits short while allowing the atomic storage rewrite longer than normal
+	// member requests. The context bounds the complete transaction.
+	if _, e = tx.Exec(ctx, "SET LOCAL statement_timeout='30min'; SET LOCAL lock_timeout='5s'"); e != nil {
+		return e
+	}
+	var state string
+	var closes *int64
+	var purged bool
+	e = tx.QueryRow(ctx, "SELECT state,closes_at,purged FROM member.reviews WHERE id=$1 FOR UPDATE SKIP LOCKED", review).Scan(&state, &closes, &purged)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	// Same clock and comparison as issuance.
+	if purged || (state != "closed" && (state != "published" || closes == nil || time.Now().Unix() < *closes)) {
+		return nil
+	}
+	var issued bool
+	if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM member.issuances WHERE review_id=$1)", review).Scan(&issued); e != nil {
+		return e
+	}
+	if issued {
+		return nil
+	}
+	if _, e = tx.Exec(ctx, "UPDATE anon.reviews SET state='closed' WHERE id=$1", review); e != nil {
+		return e
+	}
+	// Rewrite every submission as a new row. An UPDATE would keep each row's
+	// out-of-line (TOAST) value and its arrival order, and the TOAST value ids and
+	// physical order would still reflect when each submission arrived. Copying
+	// the rows out, deleting them and inserting them again in token_hash order
+	// gives every column fresh storage (external values are detoasted when a row
+	// is copied between relations), one new xmin, and an order unrelated to
+	// arrival.
+	if _, e = tx.Exec(ctx, `CREATE TEMP TABLE scrub_submissions ON COMMIT DROP AS
+ SELECT review_id,issuer_key_id,token_hash,submission_hash,prepared_message,signature,enc,ciphertext,receipt
+ FROM anon.submissions WHERE review_id=$1`, review); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "DELETE FROM anon.submissions WHERE review_id=$1", review); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, `INSERT INTO anon.submissions(review_id,issuer_key_id,token_hash,submission_hash,prepared_message,signature,enc,ciphertext,receipt)
+ SELECT review_id,issuer_key_id,token_hash,submission_hash,prepared_message,signature,enc,ciphertext,receipt
+ FROM pg_temp.scrub_submissions ORDER BY token_hash`); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "UPDATE member.reviews SET purged=true, issuer_private=NULL WHERE id=$1", review); e != nil {
+		return e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return e
+	}
+	vacuumPending.Store(true)
+	return nil
+}
+
+// vacuumAfterScrub freezes the tables that held identity-adjacent transaction
+// ids so dead tuples are reclaimed and the scrubbed rows are not rewritten
+// later. VACUUM cannot run in a transaction, so it uses the simple protocol on
+// a dedicated connection with a longer statement timeout, which is reset
+// afterwards (or the connection is discarded). Failure is logged generically
+// and retried by the next pass.
+func (s *Server) vacuumAfterScrub(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, vacuumTimeout)
+	defer cancel()
+	vacuumPending.Store(false)
+	conn, e := s.member.Acquire(ctx)
+	if e != nil {
+		vacuumPending.Store(true)
+		logCleanupFailure(parent, "vacuum")
+		return
+	}
+	failed := false
+	defer func() {
+		if failed {
+			vacuumPending.Store(true)
+			logCleanupFailure(parent, "vacuum")
+		}
+	}()
+	defer conn.Release()
+	simple := pgx.QueryExecModeSimpleProtocol
+	if _, e = conn.Exec(ctx, "SET statement_timeout='"+vacuumStatementTimeout+"'", simple); e != nil {
+		failed = true
+		return
+	}
+	_, e = conn.Exec(ctx, "VACUUM (FREEZE) anon.submissions, anon.reviews, member.issuances, member.vault_objects, member.challenges, member.reviews, member.accounts, member.memberships", simple)
+	if _, re := conn.Exec(context.WithoutCancel(ctx), "RESET statement_timeout", simple); re != nil {
+		// Never return a connection with the long timeout to the pool.
+		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+	}
+	failed = e != nil
 }

@@ -63,15 +63,32 @@ test("vault wraps and objects authenticate all context and reject tamper", async
   );
 });
 
-test("device cache uses deployment/account-bound authenticated ChaCha encryption", async () => {
-  const args = { key: bytes(32, 7), accountId, plaintext: c.utf8("cache") };
+test("device cache v2 binds deployment, account, credential epoch and format version", async () => {
+  const args = {
+    key: bytes(32, 7),
+    accountId,
+    credentialEpoch: "4",
+    plaintext: c.utf8("cache"),
+  };
   const object = await c.sealDeviceCache(args);
+  assert.equal(object.v, 2);
   assert.deepEqual(
     await c.openDeviceCache({ ...args, object }),
     args.plaintext,
   );
+  for (const change of [
+    { accountId: bytes(16, 8) },
+    { credentialEpoch: "5" },
+    { key: bytes(32, 8) },
+    { object: { ...object, v: 1 } },
+  ]) {
+    await assert.rejects(
+      c.openDeviceCache({ ...args, object, ...change }),
+      CryptoError,
+    );
+  }
   await assert.rejects(
-    c.openDeviceCache({ ...args, object, accountId: bytes(16, 8) }),
+    c.sealDeviceCache({ ...args, credentialEpoch: "-1" }),
     CryptoError,
   );
 });

@@ -198,3 +198,20 @@ func TestIntegrationCleanupFailureIsIsolatedAndGeneric(t *testing.T) {
 	body := map[string]string{"account_id": protocol.ID(), "action": "register", "payload_hash": protocol.B64(protocol.Hash([]byte("x")))}
 	result(t, request(f.s.Handler(), "POST", "/api/member/challenges", body, nil), 200)
 }
+
+func TestIntegrationCleanupDeletesOldOperationsOnly(t *testing.T) {
+	f := newCleanupFixture(t)
+	for _, tc := range []struct {
+		name string
+		age  string
+	}{{"old", "31 days"}, {"boundary", "30 days"}, {"edge", "29 days"}, {"new", "0 seconds"}} {
+		f.exec("INSERT INTO member.operations(account_id,request_id,payload_hash,result,created_at) VALUES($1,$2,'\\x00','{}',now()-$3::interval)", f.account, f.prefix+tc.name, tc.age)
+	}
+	f.s.cleanup(t.Context(), cleanupSteps)
+	for name, want := range map[string]int{"old": 0, "boundary": 1, "edge": 1, "new": 1} {
+		var n int
+		if e := f.s.member.QueryRow(t.Context(), "SELECT count(*) FROM member.operations WHERE account_id=$1 AND request_id=$2", f.account, f.prefix+name).Scan(&n); e != nil || n != want {
+			t.Fatalf("%s: count %d, want %d (%v)", name, n, want, e)
+		}
+	}
+}

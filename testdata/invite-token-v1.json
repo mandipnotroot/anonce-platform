@@ -1,0 +1,11 @@
+{
+  "license": "SPDX-License-Identifier: AGPL-3.0-only",
+  "v": 1,
+  "master_key_hex": "3131313131313131313131313131313131313131313131313131313131313131",
+  "deployment_id_hex": "5252525252525252525252525252525252525252525252525252525252525252",
+  "account_id": "EREREREREREREREREREREQ",
+  "request_id": "IiIiIiIiIiIiIiIiIiIiIg",
+  "org_id": "MzMzMzMzMzMzMzMzMzMzMw",
+  "expires_at": "4102444800",
+  "token_hex": "a2e6a24baf9c6ecf1f8e3219e3b79bff4e2fb0890340615db87def62d46a1f76"
+}

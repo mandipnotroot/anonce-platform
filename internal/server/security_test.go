@@ -2,14 +2,21 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mandipnotroot/anonce-platform/db"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -300,5 +307,280 @@ func TestIntegrationChallengeSingleConcurrentUse(t *testing.T) {
 	}
 	if _, e := s.member.Exec(ctx, "DELETE FROM member.settings WHERE name LIKE 'challenge-use-%'"); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestFailMapsDatabaseTimeoutsAndInvalidSubmission(t *testing.T) {
+	for code, want := range map[string]int{"55P03": 503, "57014": 503, "25P03": 503, "22023": 400} {
+		w := httptest.NewRecorder()
+		fail(w, &pgconn.PgError{Code: code})
+		if w.Code != want {
+			t.Fatalf("%s: %d", code, w.Code)
+		}
+		if want == 503 && (w.Header().Get("Retry-After") != "2" || !strings.Contains(w.Body.String(), "server_busy")) {
+			t.Fatalf("%s: %q %s", code, w.Header().Get("Retry-After"), w.Body.String())
+		}
+		if want == 400 && !strings.Contains(w.Body.String(), "invalid_submission") {
+			t.Fatal(w.Body.String())
+		}
+	}
+}
+
+func TestIntegrationPoolTimeoutsAndAnonymousGrants(t *testing.T) {
+	s := testServer(t)
+	for _, tc := range []struct {
+		pool *pgxpool.Pool
+		want [3]string
+	}{
+		{s.member, [3]string{"15s", "5s", "15s"}},
+		{s.anonymous, [3]string{"5s", "2s", "5s"}},
+	} {
+		var got [3]string
+		if e := tc.pool.QueryRow(t.Context(), "SELECT current_setting('statement_timeout'),current_setting('lock_timeout'),current_setting('idle_in_transaction_session_timeout')").Scan(&got[0], &got[1], &got[2]); e != nil || got != tc.want {
+			t.Fatalf("%v %v", got, e)
+		}
+	}
+	// Startup refuses an anonymous role with table-level SELECT on submissions.
+	url, anon, _ := databaseTestConfig()
+	if _, e := s.member.Exec(t.Context(), "GRANT SELECT ON anon.submissions TO anonce_anon"); e != nil {
+		t.Fatal(e)
+	}
+	defer restoreAnonymousGrants(s)
+	_, e := New(t.Context(), Config{DatabaseURL: url, AnonymousURL: anon, Origin: "https://anonce.test", KeyFile: s.cfg.KeyFile, WebDir: t.TempDir(), SourceURL: "https://example.test"})
+	if e == nil || !strings.Contains(e.Error(), "grants differ") {
+		t.Fatalf("startup accepted excessive grant: %v", e)
+	}
+}
+
+func TestIntegrationVaultQuotaAndOperationCache(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	ctx := t.Context()
+	// Replay returns the object from the request; the cache stores no ciphertext.
+	o := fakeObject()
+	p := map[string]any{"request_id": protocol.ID(), "expected_revision": "0", "object": o}
+	path := "/api/member/vault/objects/" + o.ID
+	first := result(t, request(h, "PUT", path, signed(t, s, h, u, "vault-write", p, false), u), 200)
+	var cached string
+	if e := s.member.QueryRow(ctx, "SELECT result::text FROM member.operations WHERE account_id=$1 AND request_id=$2", u.id, p["request_id"]).Scan(&cached); e != nil || strings.Contains(cached, "ciphertext") || !strings.Contains(cached, o.ID) {
+		t.Fatalf("cache %q %v", cached, e)
+	}
+	again := result(t, request(h, "PUT", path, signed(t, s, h, u, "vault-write", p, false), u), 200)
+	if fmt.Sprint(first) != fmt.Sprint(again) || again["ciphertext"] != o.Ciphertext {
+		t.Fatalf("replay differs: %v %v", first, again)
+	}
+	// Quota: lower the limit to the current count; further inserts are refused, updates are not.
+	var count int64
+	s.member.QueryRow(ctx, "SELECT count(*) FROM member.vault_objects WHERE account_id=$1", u.id).Scan(&count)
+	old := maxVaultObjects
+	maxVaultObjects = count + 3
+	defer func() { maxVaultObjects = old }()
+	var wg sync.WaitGroup
+	codes := make([]int, 10)
+	envs := make([]envelope, 10)
+	paths := make([]string, 10)
+	for i := range envs {
+		n := fakeObject()
+		paths[i] = "/api/member/vault/objects/" + n.ID
+		envs[i] = signed(t, s, h, u, "vault-write", map[string]any{"request_id": protocol.ID(), "expected_revision": "0", "object": n}, false)
+	}
+	_ = paths
+	_ = codes
+	for i := range envs {
+		wg.Go(func() {
+			// Each request carries its own object, so rebuild the path from the signed payload.
+			b, _ := protocol.Decode(envs[i].Payload, -1)
+			var q struct {
+				Object object `json:"object"`
+			}
+			json.Unmarshal(b, &q)
+			codes[i] = request(h, "PUT", "/api/member/vault/objects/"+q.Object.ID, envs[i], u).Code
+		})
+	}
+	wg.Wait()
+	okCount, refused := 0, 0
+	for _, c := range codes {
+		switch c {
+		case 200:
+			okCount++
+		case 409:
+			refused++
+		default:
+			t.Fatalf("status %d", c)
+		}
+	}
+	if okCount != 3 || refused != 7 {
+		t.Fatalf("accepted %d refused %d", okCount, refused)
+	}
+	// Byte quota.
+	maxVaultObjects = old
+	oldBytes := maxVaultBytes
+	maxVaultBytes = 1
+	defer func() { maxVaultBytes = oldBytes }()
+	n := fakeObject()
+	w := request(h, "PUT", "/api/member/vault/objects/"+n.ID, signed(t, s, h, u, "vault-write", map[string]any{"request_id": protocol.ID(), "expected_revision": "0", "object": n}, false), u)
+	if r := result(t, w, 409); r["error"].(map[string]any)["code"] != "account_storage_limit" {
+		t.Fatal(r)
+	}
+}
+
+func TestIntegrationLoginFailureLimiter(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	attempt := func(u *testUser, ip string) *httptest.ResponseRecorder {
+		p := map[string]string{"request_id": protocol.ID(), "account_id": u.id, "method": "login-password"}
+		b, _ := json.Marshal(p)
+		c := result(t, request(h, "POST", "/api/member/challenges", map[string]string{"account_id": u.id, "action": "login-password", "payload_hash": protocol.B64(protocol.Hash(b))}, nil), 200)
+		epoch, _ := strconv.ParseUint(c["credential_epoch"].(string), 10, 64)
+		expires, _ := strconv.ParseUint(c["expires_at"].(string), 10, 64)
+		msg := protocol.E("challenge", s.deployment, []byte(s.cfg.Origin), mustDecode(u.id), mustDecode(c["challenge_id"].(string)), []byte("login-password"), protocol.U64(epoch), protocol.Hash(b), mustDecode(c["nonce"].(string)), protocol.U64(expires))
+		_, wrong, _ := ed25519.GenerateKey(rand.Reader)
+		env := envelope{protocol.B64(b), proof{Challenge: c["challenge_id"].(string), Password: protocol.B64(ed25519.Sign(wrong, msg))}}
+		bb, _ := json.Marshal(env)
+		r := httptest.NewRequest("POST", "/api/member/session", bytes.NewReader(bb))
+		r.Header.Set("Origin", "https://anonce.test")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(clientIPHeader, ip)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	ghost := &testUser{id: protocol.ID()}
+	for _, who := range []*testUser{u, ghost} {
+		for i := range loginClientBudget {
+			if w := attempt(who, "198.51.100.90"); w.Code != 401 {
+				t.Fatalf("attempt %d: %d %s", i, w.Code, w.Body.String())
+			}
+		}
+		if w := attempt(who, "198.51.100.90"); w.Code != 429 {
+			t.Fatalf("not limited: %d", w.Code)
+		}
+	}
+	// The locked pair does not stop the real owner coming from elsewhere.
+	loginUser(t, s, h, u, "login-password")
+}
+
+func TestIntegrationVaultByteQuotaAppliesToUpdates(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	ctx := t.Context()
+	o := fakeObject()
+	path := "/api/member/vault/objects/" + o.ID
+	put := func(expected string, o object) *httptest.ResponseRecorder {
+		p := map[string]any{"request_id": protocol.ID(), "expected_revision": expected, "object": o}
+		return request(h, "PUT", path, signed(t, s, h, u, "vault-write", p, false), u)
+	}
+	result(t, put("0", o), 200)
+	var total int64
+	if e := s.member.QueryRow(ctx, "SELECT sum(octet_length(object::text)) FROM member.vault_objects WHERE account_id=$1", u.id).Scan(&total); e != nil {
+		t.Fatal(e)
+	}
+	old := maxVaultBytes
+	maxVaultBytes = total + 20
+	defer func() { maxVaultBytes = old }()
+	grown := o
+	grown.Revision = "2"
+	grown.Ciphertext = protocol.B64(protocol.Random(400))
+	if r := result(t, put("1", grown), 409); r["error"].(map[string]any)["code"] != "account_storage_limit" {
+		t.Fatal(r)
+	}
+	var revision int64
+	if e := s.member.QueryRow(ctx, "SELECT revision FROM member.vault_objects WHERE account_id=$1 AND id=$2", u.id, o.ID).Scan(&revision); e != nil || revision != 1 {
+		t.Fatalf("rejected update was stored: %d %v", revision, e)
+	}
+	// Same-size rewrites still work, and so does shrinking once over the limit.
+	same := o
+	same.Revision = "2"
+	same.Ciphertext = protocol.B64(protocol.Random(48))
+	result(t, put("1", same), 200)
+	maxVaultBytes = 1
+	shrunk := o
+	shrunk.Revision = "3"
+	shrunk.Ciphertext = protocol.B64(protocol.Random(16))
+	result(t, put("2", shrunk), 200)
+	// A stale revision keeps its own error.
+	if r := result(t, put("1", grown), 409); r["error"].(map[string]any)["code"] != "revision_conflict" {
+		t.Fatal(r)
+	}
+}
+
+func TestIntegrationAnonymousGrantCheckCoversEveryColumn(t *testing.T) {
+	s := testServer(t)
+	url, anon, _ := databaseTestConfig()
+	cfg := Config{DatabaseURL: url, AnonymousURL: anon, Origin: "https://anonce.test", KeyFile: s.cfg.KeyFile, WebDir: t.TempDir(), SourceURL: "https://example.test"}
+	for _, grant := range []string{
+		"SELECT(enc) ON anon.submissions", "SELECT(prepared_message) ON anon.submissions", "SELECT(signature) ON anon.submissions",
+		"SELECT(submission_hash) ON anon.submissions", "SELECT(accepted_count) ON anon.reviews", "SELECT(opens_at) ON anon.reviews",
+		"UPDATE(state) ON anon.reviews", "INSERT ON anon.submissions", "SELECT ON anon.reviews",
+	} {
+		if _, e := s.member.Exec(t.Context(), "GRANT "+grant+" TO anonce_anon"); e != nil {
+			t.Fatal(e)
+		}
+		_, e := New(t.Context(), cfg)
+		if _, re := s.member.Exec(context.Background(), "REVOKE "+grant+" FROM anonce_anon"); re != nil {
+			t.Fatal(re)
+		}
+		restoreAnonymousGrants(s)
+		if e == nil || !strings.Contains(e.Error(), "grants differ") {
+			t.Fatalf("%s accepted: %v", grant, e)
+		}
+	}
+	s2, e := New(t.Context(), cfg)
+	if e != nil {
+		t.Fatalf("clean grants rejected: %v", e)
+	}
+	s2.Close()
+}
+
+func TestIntegrationFailedLoginConsumesChallenge(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	for _, id := range []string{u.id, protocol.ID()} {
+		who := &testUser{id: id, pw: u.pw, re: u.re, member: u.member}
+		who.pw = func() ed25519.PrivateKey { _, k, _ := ed25519.GenerateKey(rand.Reader); return k }()
+		p := map[string]string{"request_id": protocol.ID(), "account_id": id, "method": "login-password"}
+		env := signed(t, s, h, who, "login-password", p, true)
+		result(t, request(h, "POST", "/api/member/session", env, nil), 401)
+		var live bool
+		if e := s.member.QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM member.challenges WHERE id=$1)", env.Proof.Challenge).Scan(&live); e != nil || live {
+			t.Fatalf("failed login kept its challenge: %v %v", live, e)
+		}
+		got := result(t, request(h, "POST", "/api/member/session", env, nil), 403)
+		if got["error"].(map[string]any)["code"] != "invalid_challenge" {
+			t.Fatalf("replayed challenge: %v", got)
+		}
+	}
+}
+
+// restoreAnonymousGrants re-establishes the schema grants; a table-level REVOKE also removes column grants.
+func restoreAnonymousGrants(s *Server) {
+	for _, q := range []string{
+		"REVOKE ALL ON anon.reviews, anon.submissions FROM anonce_anon",
+		"GRANT SELECT(id,issuer_key_id,issuer_public,descriptor,descriptor_hash,descriptor_signature,state) ON anon.reviews TO anonce_anon",
+		"GRANT SELECT(review_id,issuer_key_id,token_hash,receipt) ON anon.submissions TO anonce_anon",
+	} {
+		s.member.Exec(context.Background(), q)
+	}
+}
+
+func TestIntegrationVaultStoredBytesAndAccountIndex(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	u := newUser(t, s, h)
+	var valid bool
+	if e := s.member.QueryRow(t.Context(), `SELECT bool_and(object_bytes=octet_length(object::text)) FROM member.vault_objects WHERE account_id=$1`, u.id).Scan(&valid); e != nil || !valid {
+		t.Fatal(valid, e)
+	}
+	var generated string
+	if e := s.member.QueryRow(t.Context(), `SELECT is_generated FROM information_schema.columns WHERE table_schema='member' AND table_name='vault_objects' AND column_name='object_bytes'`).Scan(&generated); e != nil || generated != "ALWAYS" {
+		t.Fatal(generated, e)
+	}
+	// The composite primary key begins with account_id and supports account-scoped quota scans.
+	if e := s.member.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] WHERE i.indrelid='member.vault_objects'::regclass AND i.indisvalid AND a.attname='account_id')`).Scan(&valid); e != nil || !valid {
+		t.Fatal(valid, e)
 	}
 }

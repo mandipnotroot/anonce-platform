@@ -147,37 +147,49 @@ export async function openVaultObject({ accountId, masterKey, object }) {
   });
 }
 
-export async function sealDeviceCache({ key, accountId, plaintext }) {
+// Device cache v2. The AAD binds the format version, deployment, account and
+// credential epoch, so a cache from another epoch or format never opens.
+function deviceCacheAAD(accountId, credentialEpoch) {
+  return encodeContext("device-cache-v2", [
+    deployment(),
+    requireBytes(accountId, 16),
+    u64be(credentialEpoch),
+  ]);
+}
+export async function sealDeviceCache({
+  key,
+  accountId,
+  credentialEpoch,
+  plaintext,
+}) {
   return guard(() => {
     const nonce = random(12);
-    const aad = encodeContext("device-cache", [
-      deployment(),
-      requireBytes(accountId, 16),
-    ]);
+    const aad = deviceCacheAAD(accountId, credentialEpoch);
     const ciphertext = chacha20poly1305(
       requireBytes(key, 32),
       nonce,
       aad,
     ).encrypt(requireBytes(plaintext));
     return {
-      v: 1,
+      v: 2,
       nonce: toBase64url(nonce),
       ciphertext: toBase64url(ciphertext),
     };
   });
 }
-export async function openDeviceCache({ key, accountId, object }) {
+export async function openDeviceCache({
+  key,
+  accountId,
+  credentialEpoch,
+  object,
+}) {
   return guard(() => {
     exactKeys(object, ["v", "nonce", "ciphertext"]);
-    check(object.v === 1, "INVALID_VERSION");
-    const aad = encodeContext("device-cache", [
-      deployment(),
-      requireBytes(accountId, 16),
-    ]);
+    check(object.v === 2, "INVALID_VERSION");
     return chacha20poly1305(
       requireBytes(key, 32),
       decode(object.nonce, 12),
-      aad,
+      deviceCacheAAD(accountId, credentialEpoch),
     ).decrypt(decode(object.ciphertext));
   });
 }

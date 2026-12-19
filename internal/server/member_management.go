@@ -120,6 +120,10 @@ func (s *Server) manageMember(w http.ResponseWriter, r *http.Request, appointmen
 		} else {
 			id = protocol.ID()
 		}
+		if e = checkQuota(r, tx, "SELECT count(*) FROM member.memberships WHERE org_id=$1 AND state<>'revoked'", orgMemberLimit, "org_member_limit", org); e != nil {
+			fail(w, e)
+			return
+		}
 		cert, e = s.cert(org, id, pub)
 		if e != nil {
 			fail(w, e)

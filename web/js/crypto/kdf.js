@@ -77,8 +77,12 @@ export async function derivePassword({ password, accountId, kdf }) {
       "INVALID_KDF",
     );
     const salt = decode(kdf.salt, 16);
+    // Passwords are NFC-normalised before UTF-8 so equivalent compositions
+    // typed on different platforms derive the same keys. Raw bytes are used as is.
     const input =
-      typeof password === "string" ? utf8(password) : requireBytes(password);
+      typeof password === "string"
+        ? utf8(password.normalize("NFC"))
+        : requireBytes(password);
     const output = await argon2id({
       password: input,
       salt,

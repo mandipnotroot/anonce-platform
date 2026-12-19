@@ -201,10 +201,28 @@ export async function loadMoreReviews(event) {
     unlock();
   }
 }
+// What a response waiting on this browser is doing, in plain words.
+export function pendingLabel(item) {
+  if (item.status === "closed")
+    return "Review closed before this response was sent";
+  return "Response still processing";
+}
 export function renderPendingResponses() {
   if (state.pendingResponses === null) return "";
   if (!state.pendingResponses.length) return "";
-  return `<section class="page-section"><div class="section-head"><h2 class="section-title">Responses to finish</h2></div><div class="stack">${state.pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>Response still processing</small><small class="help" role="status" data-pending-status="${esc(item.pendingId)}"></small></div><div class="row-actions">${actionButton("retry", "Check status", `data-pending="${esc(item.pendingId)}"`, "secondary small")}</div></article>`).join("")}</div></section>`;
+  return `<section class="page-section"><div class="section-head"><h2 class="section-title">Responses to finish</h2></div><div class="stack">${state.pendingResponses.map((item) => `<article class="card review-row"><div class="review-info"><strong>${esc(item.title || "Anonymous response")}</strong><small>${esc(pendingLabel(item))}</small><small class="help" role="status" data-pending-status="${esc(item.pendingId)}"></small></div><div class="row-actions">${actionButton("retry", "Check status", `data-pending="${esc(item.pendingId)}"`, "secondary small")}</div></article>`).join("")}</div></section>`;
+}
+function finishLimitReached(pendingId) {
+  if (Array.isArray(state.pendingResponses))
+    state.pendingResponses = state.pendingResponses.filter(
+      (item) => item.pendingId !== pendingId,
+    );
+  renderHome();
+  (
+    document.querySelector("[data-pending]") ||
+    document.querySelector("#reviews-heading")
+  )?.focus();
+  toast("You’ve reached the response limit for this review.");
 }
 export async function resumePending(pendingId, button) {
   const status = button
@@ -218,9 +236,32 @@ export async function resumePending(pendingId, button) {
   const unlock = lockControl(button, "Checking…");
   try {
     let result = await api.lookupReceipt({ pendingId });
+    if (result.status === "limit_reached") {
+      if (isCurrentLoadState(requestId, requestedHash))
+        finishLimitReached(pendingId);
+      else if (Array.isArray(state.pendingResponses))
+        state.pendingResponses = state.pendingResponses.filter(
+          (item) => item.pendingId !== pendingId,
+        );
+      return;
+    }
+    if (result.status === "closed") {
+      if (isCurrentLoadState(requestId, requestedHash))
+        status.textContent = pendingLabel(result);
+      unlock();
+      return;
+    }
     if (result.status !== "accepted")
       result = await api.submitResponse({ pendingId });
     const current = isCurrentLoadState(requestId, requestedHash);
+    if (result.status === "limit_reached") {
+      if (current) finishLimitReached(pendingId);
+      else if (Array.isArray(state.pendingResponses))
+        state.pendingResponses = state.pendingResponses.filter(
+          (item) => item.pendingId !== pendingId,
+        );
+      return;
+    }
     if (result.status === "accepted") {
       if (Array.isArray(state.pendingResponses))
         state.pendingResponses = state.pendingResponses.filter(

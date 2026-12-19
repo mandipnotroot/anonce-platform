@@ -38,8 +38,8 @@ Membership vault plaintext:
 
 - `GET /api/member/vault` returns the registered public key and binding signature.
 - Unlock recomputes both public keys and verifies the binding and restored private key against the registered key; mismatches fail closed.
-- Encrypted device cache includes the account encryption private key.
-- Logout clears memory.
+- The opt-in encrypted device cache (v2, 12-hour expiry) includes the account encryption private key.
+- Logout clears memory and deletes the device cache.
 - Creator review-key vault objects are never distributed.
 
 ## Recipient directory

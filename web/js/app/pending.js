@@ -100,9 +100,10 @@ export async function local(
   await pendingSave(p, s, expectedGeneration);
   return p;
 }
-export async function listPendingResponses() {
-  const s = active(),
-    expectedGeneration = store.generation,
+// Every pending response this account can see: server vault copies and local
+// sealed records, newest revision per pendingId.
+export async function collectPending(s = active()) {
+  const expectedGeneration = store.generation,
     vault = await request("/api/member/vault"),
     found = new Map();
   for (const object of [...vault.objects, ...(await allEncrypted())]) {
@@ -123,18 +124,27 @@ export async function listPendingResponses() {
     }
     if (!p.pendingId || !p.reviewId) continue;
     const old = found.get(p.pendingId);
-    if (!old || Number(p.revision) > Number(old.revision))
+    if (
+      !old ||
+      Number(p.revision) > Number(old.revision) ||
+      (Number(p.revision) === Number(old.revision) &&
+        p.terminal === "limit_reached" &&
+        !old.receipt)
+    )
       found.set(p.pendingId, p);
   }
   checkGeneration(expectedGeneration, s);
+  return [...found.values()];
+}
+export async function listPendingResponses() {
   return {
-    items: [...found.values()]
-      .filter((p) => !p.receipt)
+    items: (await collectPending())
+      .filter((p) => !p.receipt && p.terminal !== "limit_reached")
       .map((p) => ({
         pendingId: p.pendingId,
         reviewId: p.reviewId,
         title: p.title || "Encrypted review",
-        status: "pending",
+        status: p.terminal ? "closed" : "pending",
       })),
     next: null,
   };
@@ -145,6 +155,7 @@ export async function pendingSave(
   expectedGeneration = store.generation,
 ) {
   checkGeneration(expectedGeneration, s);
+  delete p.submitAfter;
   await seal(p.pendingId, p, String(p.revision || 1), s, expectedGeneration);
 }
 // Matches the server's protocol.MaxPreparedMessageBytes.

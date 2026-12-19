@@ -3,12 +3,14 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 )
@@ -96,8 +98,68 @@ func TestInit(t *testing.T) {
 			t.Fatal(err)
 		}
 		var preserved bool
-		if err := p.QueryRow(t.Context(), "SELECT (SELECT value='value'::bytea FROM member.settings WHERE name='sentinel') AND (SELECT count(*)=1 AND min(version)=3 FROM public.anonce_schema_version)").Scan(&preserved); err != nil || !preserved {
+		if err := p.QueryRow(t.Context(), "SELECT (SELECT value='value'::bytea FROM member.settings WHERE name='sentinel') AND (SELECT count(*)=1 AND min(version)=4 FROM public.anonce_schema_version)").Scan(&preserved); err != nil || !preserved {
 			t.Fatalf("repeat lost state: %v", err)
+		}
+	})
+	t.Run("identity integrity triggers", func(t *testing.T) {
+		exec(resetSQL)
+		if err := Init(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO member.accounts(id,email,password_public,recovery_public,membership_public,encryption_public,encryption_key_signature,password_kdf,recovery_salt,vault)
+ VALUES('acct','a@example.test','\x00','\x00','\x00',decode(repeat('00',32),'hex'),decode(repeat('00',64),'hex'),'{}','s','{}');
+ INSERT INTO member.orgs VALUES('org','o');
+ INSERT INTO member.memberships VALUES('mem','org','acct','owner','approved',NULL);
+ INSERT INTO member.reviews(id,org_id,account_id,membership_id,encrypted_content,issuer_public,issuer_key_id,max_responses) VALUES('rev','org','acct','mem','{}','\x00','k',1)`)
+		code := func(sql string) string {
+			t.Helper()
+			_, err := p.Exec(t.Context(), sql)
+			var pe *pgconn.PgError
+			if !errors.As(err, &pe) {
+				return fmt.Sprint(err)
+			}
+			return pe.Code
+		}
+		var fks int
+		if err := p.QueryRow(t.Context(), "SELECT count(*) FROM pg_constraint WHERE conname IN ('issuances_membership_id_fkey','vault_objects_account_id_fkey')").Scan(&fks); err != nil || fks != 0 {
+			t.Fatalf("identity foreign keys present: %d %v", fks, err)
+		}
+		for _, tc := range []struct{ name, sql, want string }{
+			{"vault missing account", "INSERT INTO member.vault_objects VALUES('ghost','o',1,'{}')", "23503"},
+			{"vault null account", "INSERT INTO member.vault_objects VALUES(NULL,'o',1,'{}')", "23503"},
+			{"issuance missing membership", "INSERT INTO member.issuances VALUES('rev','ghost','r','\\x00','\\x00','{}',1)", "23503"},
+			{"vault valid", "INSERT INTO member.vault_objects VALUES('acct','o',1,'{}')", ""},
+			{"vault update to missing account", "UPDATE member.vault_objects SET account_id='ghost'", "23503"},
+			{"issuance valid", "INSERT INTO member.issuances VALUES('rev','mem','r','\\x00','\\x00','{}',1)", ""},
+			{"issuance update to missing membership", "UPDATE member.issuances SET membership_id='ghost'", "23503"},
+			{"delete account", "DELETE FROM member.accounts", "23503"},
+			{"delete membership", "DELETE FROM member.memberships", "23503"},
+			{"truncate accounts", "TRUNCATE member.accounts CASCADE", "23503"},
+			{"truncate memberships", "TRUNCATE member.memberships CASCADE", "23503"},
+		} {
+			if got := code(tc.sql); got != tc.want && !(tc.want == "" && got == "<nil>") {
+				t.Errorf("%s: SQLSTATE %q, want %q", tc.name, got, tc.want)
+			}
+		}
+		var nullable string
+		if err := p.QueryRow(t.Context(), "SELECT is_nullable FROM information_schema.columns WHERE table_schema='member' AND table_name='vault_objects' AND column_name='account_id'").Scan(&nullable); err != nil || nullable != "NO" {
+			t.Fatalf("vault_objects.account_id nullable=%q %v", nullable, err)
+		}
+		// The checks take no lock on the parents: fresh identity rows that only
+		// children without foreign keys point at keep xmax=0. (acct2 is excluded:
+		// the membership insert's own account FK locks it.)
+		exec(`INSERT INTO member.accounts(id,email,password_public,recovery_public,membership_public,encryption_public,encryption_key_signature,password_kdf,recovery_salt,vault)
+ VALUES('acct2','b@example.test','\x00','\x00','\x00',decode(repeat('00',32),'hex'),decode(repeat('00',64),'hex'),'{}','s','{}');
+ INSERT INTO member.memberships VALUES('mem2','org','acct2','respondent','approved',NULL);
+ INSERT INTO member.vault_objects VALUES('acct2','o',1,'{}');
+ INSERT INTO member.accounts(id,email,password_public,recovery_public,membership_public,encryption_public,encryption_key_signature,password_kdf,recovery_salt,vault)
+ VALUES('acct3','c@example.test','\\x00','\\x00','\\x00',decode(repeat('00',32),'hex'),decode(repeat('00',64),'hex'),'{}','s','{}');
+ INSERT INTO member.vault_objects VALUES('acct3','o',1,'{}');
+ INSERT INTO member.issuances VALUES('rev','mem2','r','\x00','\x00','{}',1)`)
+		var unlocked bool
+		if err := p.QueryRow(t.Context(), "SELECT (SELECT xmax::text::bigint=0 FROM member.accounts WHERE id='acct3') AND (SELECT xmax::text::bigint=0 FROM member.memberships WHERE id='mem2')").Scan(&unlocked); err != nil || !unlocked {
+			t.Fatalf("parent rows were locked by child inserts: %v", err)
 		}
 	})
 	for _, tc := range []struct {

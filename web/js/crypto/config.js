@@ -36,6 +36,11 @@ export const DEFAULT_LIMITS = Object.freeze({
   max_choices: 100,
   max_choice_label_bytes: 1000,
 });
+// Protocol-fixed ciphertext size classes (bytes, including the 16-byte tag).
+// Mirrors internal/protocol ResponsePaddingClasses.
+export const RESPONSE_PADDING_CLASSES = Object.freeze([
+  4096, 16384, 65536, 262144, 524288,
+]);
 export const MAX_TITLE_BYTES = 300;
 // Effective limits come from the server's public configuration; fail closed
 // until initCrypto has accepted them.
@@ -50,7 +55,7 @@ function configuredLimits(limits) {
     max_questions: 1,
     max_review_bytes: 1024,
     max_description_bytes: 1,
-    max_response_bytes: 1024,
+    max_response_bytes: RESPONSE_PADDING_CLASSES[0],
   };
   for (const [key, ceiling] of Object.entries(DEFAULT_LIMITS)) {
     check(
@@ -60,6 +65,10 @@ function configuredLimits(limits) {
       "INVALID_LIMITS",
     );
   }
+  check(
+    RESPONSE_PADDING_CLASSES.includes(limits.max_response_bytes),
+    "INVALID_LIMITS",
+  );
   check(
     limits.max_description_bytes <= limits.max_review_bytes,
     "INVALID_LIMITS",

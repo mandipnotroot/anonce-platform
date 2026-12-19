@@ -23,6 +23,9 @@
   `X-CSRF-Token`.
 - Public and anonymous endpoints reject any nonempty `Cookie` or
   `Authorization` header; browsers must send `credentials: "omit"`.
-- All responses set `Cache-Control: no-store`, and API rate limits return
-  `429 rate_limited`.
+- All responses set `Cache-Control: no-store`. Per-client and per-account rate
+  limits return `429 rate_limited` with `Retry-After`; database timeouts and the
+  anonymous concurrency bound return `503 server_busy`; a slow anonymous body
+  returns `408 request_timeout`
+  ([limits](operations.md#rate-limits-quotas-and-timeouts)).
 - No CORS access is promised.

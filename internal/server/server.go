@@ -12,7 +12,8 @@ import (
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"io"
 	"io/fs"
-	"mime"
+	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,31 +33,9 @@ type Server struct {
 	master, deployment, caDER, receiptID []byte
 	ca, receipt                          ed25519.PrivateKey
 	receiptTrust                         protocol.ReceiptTrust
-	mu                                   sync.Mutex
 	cleanupWake                          chan struct{}
-	publicRate, sessionRate              rateWindow
-}
-
-type rateWindow struct {
-	requests int
-	start    time.Time
-}
-
-func (s *Server) allowRequest(verified bool, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w := &s.publicRate
-	if verified {
-		w = &s.sessionRate
-	}
-	if now.Sub(w.start) > time.Minute {
-		w.requests, w.start = 0, now
-	}
-	if w.requests >= 1200 {
-		return false
-	}
-	w.requests++
-	return true
+	limitOnce                            sync.Once
+	rate                                 *rateLimits
 }
 
 // Only registered member operations may spend verified-session capacity.
@@ -110,9 +89,9 @@ func New(ctx context.Context, c Config) (*Server, error) {
 		return nil, e
 	}
 	s := &Server{cfg: c, master: master, cleanupWake: make(chan struct{}, 1)}
-	s.member, e = pgxpool.New(ctx, c.DatabaseURL)
+	s.member, e = newPool(ctx, c.DatabaseURL, memberRuntimeParams)
 	if e != nil {
-		return nil, e
+		return nil, errors.New("invalid member database configuration")
 	}
 	fail := func(e error) (*Server, error) { s.Close(); return nil, e }
 	var role string
@@ -126,9 +105,9 @@ func New(ctx context.Context, c Config) (*Server, error) {
 	if e = db.Init(ctx, s.member); e != nil {
 		return fail(e)
 	}
-	s.anonymous, e = pgxpool.New(ctx, c.AnonymousURL)
+	s.anonymous, e = newPool(ctx, c.AnonymousURL, anonymousRuntimeParams)
 	if e != nil {
-		return fail(e)
+		return fail(errors.New("invalid anonymous database configuration"))
 	}
 	if e = s.anonymous.QueryRow(ctx, "SELECT current_user,rolsuper FROM pg_roles WHERE rolname=current_user").Scan(&role, &super); e != nil {
 		return fail(e)
@@ -140,6 +119,9 @@ func New(ctx context.Context, c Config) (*Server, error) {
 	if e = s.anonymous.QueryRow(ctx, "SELECT has_schema_privilege(current_user,'member','USAGE')").Scan(&access); e != nil || access {
 		return fail(errors.New("anonymous role can access member schema"))
 	}
+	if e = s.checkAnonymousGrants(ctx); e != nil {
+		return fail(e)
+	}
 	if e = s.initKeys(ctx); e != nil {
 		return fail(e)
 	}
@@ -147,6 +129,68 @@ func New(ctx context.Context, c Config) (*Server, error) {
 		return fail(e)
 	}
 	return s, nil
+}
+
+// Timeouts bound lock waits and abandoned transactions so one slow client cannot hold the pools.
+var (
+	memberRuntimeParams    = map[string]string{"statement_timeout": "15s", "lock_timeout": "5s", "idle_in_transaction_session_timeout": "15s"}
+	anonymousRuntimeParams = map[string]string{"statement_timeout": "5s", "lock_timeout": "2s", "idle_in_transaction_session_timeout": "5s"}
+)
+
+func newPool(ctx context.Context, url string, params map[string]string) (*pgxpool.Pool, error) {
+	cfg, e := pgxpool.ParseConfig(url)
+	if e != nil {
+		// The parse error can echo the URL, which carries credentials.
+		return nil, errors.New("invalid database URL")
+	}
+	if cfg.ConnConfig.RuntimeParams == nil {
+		cfg.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	maps.Copy(cfg.ConnConfig.RuntimeParams, params)
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// anonymousReadable is the exact set of columns the anonymous role may read; it may write nothing.
+var anonymousReadable = map[string]bool{
+	"reviews.id": true, "reviews.issuer_key_id": true, "reviews.issuer_public": true, "reviews.descriptor": true,
+	"reviews.descriptor_hash": true, "reviews.descriptor_signature": true, "reviews.state": true,
+	"submissions.review_id": true, "submissions.issuer_key_id": true, "submissions.token_hash": true, "submissions.receipt": true,
+}
+
+// checkAnonymousGrants verifies every column of the anon schema against the contract
+// instead of probing single columns, and that no write privilege exists.
+func (s *Server) checkAnonymousGrants(ctx context.Context) error {
+	rows, e := s.anonymous.Query(ctx, `SELECT c.relname||'.'||a.attname,
+ has_column_privilege(current_user,c.oid,a.attnum,'SELECT'),
+ has_column_privilege(current_user,c.oid,a.attnum,'INSERT,UPDATE,REFERENCES'),
+ has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid
+ WHERE n.nspname='anon' AND c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped`)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var read, write, tableWrite bool
+		if e = rows.Scan(&name, &read, &write, &tableWrite); e != nil {
+			return e
+		}
+		seen[name] = true
+		if read != anonymousReadable[name] || write || tableWrite {
+			return errors.New("anonymous role grants differ from the contract on anon." + name)
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for name := range anonymousReadable {
+		if !seen[name] {
+			return errors.New("anon." + name + " is missing")
+		}
+	}
+	return nil
 }
 func (s *Server) Close() {
 	if s.member != nil {
@@ -185,9 +229,31 @@ func fail(w http.ResponseWriter, e error) {
 			status, code = 404, "not_found"
 		case "55000":
 			status, code = 410, "closed"
+		case "22023":
+			status, code = 400, "invalid_submission"
+		case "55P03", "57014", "25P03":
+			// Lock, statement and idle-transaction timeouts mean the database is saturated.
+			status, code = 503, "server_busy"
 		}
 	}
+	if code == "server_busy" && w.Header().Get("Retry-After") == "" {
+		w.Header().Set("Retry-After", "2")
+	}
 	write(w, status, map[string]any{"error": map[string]string{"code": code, "message": strings.ReplaceAll(code, "_", " ")}})
+}
+
+// recoverRequest turns a handler panic into a generic 500. Nothing about the
+// request or the panic value is logged, because either may carry identifying data.
+func recoverRequest(w http.ResponseWriter) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	if v == http.ErrAbortHandler {
+		panic(v)
+	}
+	log.Print("request handler panic recovered")
+	fail(w, problem{500, "internal_error"})
 }
 func body(r *http.Request, v any) error {
 	b, e := io.ReadAll(r.Body)
@@ -249,6 +315,7 @@ func (s *Server) Handler() http.Handler {
 		http.ServeFile(w, r, f)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer recoverRequest(w)
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -256,65 +323,12 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			// Gate failures spend public capacity without inspecting credentials.
-			reject := func(e error) {
-				if !s.allowRequest(false, time.Now()) {
-					e = problem{429, "rate_limited"}
-				}
-				fail(w, e)
-			}
-			limit := int64(protocol.AnonymousRequestBytes)
-			if strings.HasPrefix(r.URL.Path, "/api/member/") {
-				limit = 2304 * 1024
-			}
-			r.Body = http.MaxBytesReader(w, r.Body, limit)
-			if strings.HasPrefix(r.URL.Path, "/api/anon/") || strings.HasPrefix(r.URL.Path, "/api/public/") {
-				if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
-					reject(problem{400, "credentials_forbidden"})
-					return
-				}
-			}
-			if r.Method != "GET" && r.Method != "HEAD" {
-				if r.Header.Get("Origin") != s.cfg.Origin {
-					reject(problem{403, "origin_required"})
-					return
-				}
-				media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-				if err != nil || media != "application/json" {
-					reject(problem{415, "json_required"})
-					return
-				}
-			}
-			_, pattern := m.Handler(r)
-			eligible := memberRateRoute(pattern)
-			if pattern == "POST /api/member/challenges" {
-				// Parse only the bounded body, then restore it for the existing handler.
-				b, e := io.ReadAll(r.Body)
-				if e != nil {
-					if _, ok := errors.AsType[*http.MaxBytesError](e); ok {
-						reject(problem{413, "body_too_large"})
-					} else {
-						reject(bad("invalid_body"))
-					}
-					return
-				}
-				var p challengeRequest
-				if e = protocol.StrictJSON(b, &p); e != nil {
-					reject(bad("invalid_json"))
-					return
-				}
-				r.Body = ioBody(b)
-				eligible = sessionChallenge(p.Action)
-			}
-			verified := false
-			if eligible {
-				_, e := s.session(r)
-				verified = e == nil
-			}
-			if !s.allowRequest(verified, time.Now()) {
-				fail(w, problem{429, "rate_limited"})
+			next, done, ok := s.admit(w, r, m)
+			if !ok {
 				return
 			}
+			defer done()
+			w = next
 		}
 		m.ServeHTTP(w, r)
 	})

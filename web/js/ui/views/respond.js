@@ -35,7 +35,7 @@ function answerControls(q, i) {
 }
 // What each party can and cannot see, in plain words. Stays closed by default;
 // the open-review limit and the tip about identifying details stay visible.
-const VISIBILITY_HELP = `<details class="disclosure"><summary>${icon("info", "disclosure-lead")}<span>Who can see what?</span>${icon("expand", "disclosure-chevron")}</summary><div class="disclosure-body"><p>Your response is submitted without account credentials.</p><ul><li><strong>Review creator:</strong> sees your answers and the day they were accepted, not your name or email. While the review is open they can read answers and see new ones arrive.</li><li><strong>Server operator:</strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered. They may also see network addresses and timing, which could be used to link you to a response.</li><li><strong>Keep in mind:</strong> your writing style, personal details or being in a very small group can still identify you. Anonce cannot prevent network or timing correlation, so it does not make you untraceable.</li></ul></div></details>`;
+const VISIBILITY_HELP = `<details class="disclosure"><summary>${icon("info", "disclosure-lead")}<span>Who can see what?</span>${icon("expand", "disclosure-chevron")}</summary><div class="disclosure-body"><p>Your response is sent without account credentials after your account is given permission to respond.</p><ul><li><strong>Review creator:</strong> sees your answers and the day they were accepted, not your name or email. While the review is open they can read answers and see new ones arrive.</li><li><strong>Server operator:</strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered. They may also see network addresses and timing, which can help link your activity to a response. Once a review closes, the records of who asked to respond are deleted; copies in backups or logs outside Anonce may remain.</li><li><strong>Keep in mind:</strong> your writing style, personal details or being in a very small group can still identify you. Anonce cannot prevent network or timing correlation, so it does not make you untraceable.</li></ul></div></details>`;
 function respondMarkup(r, questions) {
   return `<section class="card card-stack response-card"><div><p class="eyebrow">Anonymous feedback</p><h1>${esc(r.title || "Share your thoughts")}</h1>${r.description ? `<p class="subtitle">${esc(r.description)}</p>` : ""}</div><form id="respond" class="response-form">${callout("info", "<p>You can respond only while the review is open and within its response limit.</p><p>Do not include details that could identify you.</p>")}${VISIBILITY_HELP}${questions.map((q, i) => `<fieldset class="question-preview answer-group"><legend class="label">${esc(q.text)}${q.required ? REQUIRED_MARK : ""}</legend><div class="answer-options">${answerControls(q, i)}</div></fieldset>`).join("")}${formError()}<div class="form-actions">${submitButton("send", "Send response", "Sending…")}</div></form><div id="receipt"></div></section>`;
 }
@@ -76,6 +76,14 @@ function showReceipt(box, receipt) {
   box.innerHTML = receiptHTML(receipt);
   document.querySelector("#receipt-heading")?.focus();
 }
+function showLimitReached(box) {
+  document.querySelector("#respond").hidden = true;
+  box.innerHTML = callout(
+    "warning",
+    '<p id="response-limit" role="status" tabindex="-1">You’ve reached the response limit for this review.</p>',
+  );
+  document.querySelector("#response-limit")?.focus();
+}
 // The response is still being processed: offer a status check.
 function showPending(box, pendingId, isCurrent) {
   box.innerHTML = callout(
@@ -90,8 +98,24 @@ function showPending(box, pendingId, isCurrent) {
     try {
       let x = await api.lookupReceipt({ pendingId });
       if (!isCurrent()) return;
+      if (x.status === "limit_reached") {
+        showLimitReached(box);
+        return;
+      }
+      if (x.status === "closed") {
+        status.textContent = "This review closed before the response was sent.";
+        return;
+      }
       if (x.status !== "accepted") x = await api.submitResponse({ pendingId });
       if (!isCurrent()) return;
+      if (x.status === "limit_reached") {
+        showLimitReached(box);
+        return;
+      }
+      if (x.status === "closed") {
+        status.textContent = "This review closed before the response was sent.";
+        return;
+      }
       if (x.status === "accepted") {
         box.innerHTML = receiptHTML(x.receipt);
         document.querySelector("#receipt-heading")?.focus();
@@ -157,7 +181,14 @@ function bindResponseSubmit(id, questions, isCurrent) {
       return;
     }
     const box = document.querySelector("#receipt");
-    if (result.status === "pending")
+    if (result.status === "limit_reached") showLimitReached(box);
+    else if (result.status === "closed")
+      box.innerHTML = callout(
+        "warning",
+        "<p>This review closed before your response could be sent.</p>",
+        'role="status"',
+      );
+    else if (result.status === "pending")
       showPending(box, result.pendingId || p.pendingId, isCurrent);
     else showReceipt(box, result.receipt);
   });

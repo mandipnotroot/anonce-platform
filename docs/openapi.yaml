@@ -30,17 +30,26 @@ info:
     no-referrer and redirect: error. No anonymity against malicious served code
     or network/timing correlation is promised.
 
-    All responses set Cache-Control: no-store. API rate limits use two independent
-    per-process one-minute windows, each allowing 1200 requests before returning
-    429 rate_limited. Public, anonymous, unknown, and preauthentication requests
-    use the public window. Known member operations use the session window only
-    after server-side session validation; missing or invalid sessions use the
-    public window. Registration and login challenges always use the public
-    window; established-session challenges use the session window after validation.
-    Public and anonymous requests never consult identifying sessions. The session
-    window remains shared across authenticated accounts; these limits do not
-    isolate CPU, database connections, or network capacity. Errors from
-    handlers use Error; method mismatches and static-file handling need not use
+    All responses set Cache-Control: no-store. Rate limits are per process, in
+    memory and keyed by a hash of the X-Anonce-Client-IP header that the proxy
+    sets on non-anonymous routes (anonymous routes receive none). Exceeding a
+    limit returns 429 rate_limited with Retry-After. Windows (one minute unless
+    noted): every non-anonymous /api request per client 1200, charged before
+    session lookup or body parsing; public routes, auth/params, preauthentication
+    challenges, login and registration per client 300; registration per client 5
+    per hour; session-eligible member routes per account 600; login failures per
+    account and client 10, per account 100, per 15 minutes, identical for
+    unknown accounts. Anonymous routes have no per-client or time window, only a
+    concurrency bound of 32 in-flight requests; waiting longer than 2 s returns
+    503 server_busy, as do database lock and statement timeouts and a busy
+    issuer-key generator (Retry-After). An anonymous request body not received
+    within 5 s returns 408 request_timeout. A failed login consumes its
+    challenge.
+    Quota failures return 409 with account_storage_limit, account_org_limit,
+    org_review_limit, org_draft_limit, org_invite_limit, org_pending_limit or
+    org_member_limit. These limits do not isolate CPU, database connections, or
+    network capacity. Errors from handlers use Error; method mismatches and
+    static-file handling need not use
     that JSON shape. GET routes also accept HEAD through Go ServeMux.
     Static web assets and SPA fallback are served by GET/HEAD outside /api/;
     their concrete paths depend on the configured web directory, not this API.
@@ -1149,7 +1158,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/ID" }]
     get:
       operationId: listSubmissions
-      summary: List encrypted submissions, 50 per page
+      summary: List encrypted submissions, at most 50 per page and 4 MiB of ciphertext
       description: Creator and approved organization member, full session. No respondent identity or authorization material. Cursor is receipt ID; no limit parameter.
       parameters: [{ $ref: "#/components/parameters/After" }]
       responses:
@@ -2278,7 +2287,7 @@ components:
             $ref: "#/components/schemas/Binary",
             minLength: 22,
             maxLength: 349526,
-            description: "Decodes to 16..524288 bytes including 16-byte tag. The browser checks max_response_bytes against the unpadded response, and the server rejects any ciphertext over the limit. New submissions are space-padded to 4096, 16384, 65536, 262144 or max_response_bytes bytes (smallest that fits, never above the limit); older unpadded responses remain valid. HPKE X25519/HKDF-SHA-256/ChaCha20-Poly1305.",
+            description: "Decodes to 16..524288 bytes including 16-byte tag. The browser checks max_response_bytes against the unpadded response, and the server rejects any ciphertext over the limit. New submissions are space-padded to the smallest of the fixed classes 4096, 16384, 65536, 262144 or 524288 bytes that fits (the class must not exceed max_response_bytes); older unpadded responses remain valid. HPKE X25519/HKDF-SHA-256/ChaCha20-Poly1305.",
           }
     ReceiptLookup:
       {
@@ -2386,7 +2395,7 @@ components:
         max_description_bytes:
           { type: integer, minimum: 1, maximum: 65536, default: 65536 }
         max_response_bytes:
-          { type: integer, minimum: 1024, maximum: 524288, default: 524288 }
+          { enum: [4096, 16384, 65536, 262144, 524288], default: 524288 }
         max_descriptor_bytes: { const: 786432 }
         pending_padding_bytes: { const: 1048576 }
         anonymous_request_bytes: { const: 1048576 }
@@ -2450,12 +2459,14 @@ components:
       {
         type: object,
         additionalProperties: false,
-        required: [id, enc, ciphertext, receipt],
+        required: [id, enc, ciphertext, prepared_message, signature, receipt],
         properties:
           {
             id: { $ref: "#/components/schemas/ID" },
             enc: { $ref: "#/components/schemas/Bytes32" },
             ciphertext: { $ref: "#/components/schemas/Binary" },
+            prepared_message: { $ref: "#/components/schemas/Binary" },
+            signature: { $ref: "#/components/schemas/RSASignature" },
             receipt: { $ref: "#/components/schemas/ReceiptV2" },
           },
       }

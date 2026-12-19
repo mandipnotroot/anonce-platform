@@ -35,7 +35,11 @@ export async function request(
   if (
     !path.startsWith("/api/") ||
     path.includes("://") ||
-    path.includes("\\")
+    path.includes("\\") ||
+    /\/(\.|%2e){1,2}(\/|\?|#|$)/i.test(path) ||
+    // Encoded separators are rejected in the path only; query values (such as
+    // pagination cursors) are encoded on purpose.
+    /%2f|%5c/i.test(path.split(/[?#]/, 1)[0])
   ) {
     throw new APIError("INVALID_REQUEST", "Invalid API request.");
   }
@@ -116,6 +120,20 @@ export async function request(
       FORBIDDEN: "You do not have permission to do that.",
       NOT_FOUND: "That item is no longer available.",
       RATE_LIMITED: "Too many attempts. Wait a moment, then try again.",
+      SERVER_BUSY: "The service is busy. Wait a moment, then try again.",
+      INVALID_SUBMISSION:
+        "The response could not be accepted. Prepare it again from the review.",
+      ACCOUNT_STORAGE_LIMIT:
+        "This account has reached its storage limit. Remove unused data and try again.",
+      ACCOUNT_ORG_LIMIT: "This account has reached its organization limit.",
+      ORG_REVIEW_LIMIT: "This organization has reached its review limit.",
+      ORG_DRAFT_LIMIT:
+        "You have too many drafts in this organization. Publish or delete some first.",
+      ORG_INVITE_LIMIT:
+        "This organization has too many active invite links. Wait for some to expire.",
+      ORG_PENDING_LIMIT:
+        "This organization has too many pending join requests. Try again later.",
+      ORG_MEMBER_LIMIT: "This organization has reached its member limit.",
     };
     const statusMessages = {
       400: "Check the information you entered and try again.",

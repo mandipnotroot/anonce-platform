@@ -22,11 +22,14 @@ function authTitle(mode) {
 function emailField(placeholder = "") {
   return `<div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="email"${placeholder ? ` placeholder="${placeholder}"` : ""}></div>`;
 }
+// Opt-in, off by default: keeps decryption keys on this device until sign-out.
+const REMEMBER_FIELD =
+  '<div class="field remember-field"><label class="check remember-check" for="remember"><input id="remember" name="remember" type="checkbox" aria-describedby="remember-help"><span>Keep this browser unlocked (not for shared devices)</span></label><p class="help" id="remember-help">Stores your keys encrypted in this browser for up to 12 hours or until you sign out.</p></div>';
 function authForm(mode) {
   if (mode === "recover")
     return `<form id="auth" class="form">${emailField()}<div class="field"><label for="words">12-word recovery phrase</label><textarea id="words" name="words" required autocomplete="off" placeholder="Enter all 12 words in order"></textarea></div>${passwordField({ id: "password", name: "newPassword", label: "New password", autocomplete: "new-password", minlength: 12, help: "At least 12 characters." })}${formError()}${submitButton("recovery", "Recover account", "Recovering…", "button-block")}</form>`;
   const registering = mode === "register";
-  return `<form id="auth" class="form">${emailField("you@organization.org")}${passwordField({ id: "password", name: "password", label: "Password", autocomplete: registering ? "new-password" : "current-password", minlength: 12, help: registering ? "At least 12 characters." : "" })}${formError()}${
+  return `<form id="auth" class="form">${emailField("you@organization.org")}${passwordField({ id: "password", name: "password", label: "Password", autocomplete: registering ? "new-password" : "current-password", minlength: 12, help: registering ? "At least 12 characters." : "" })}${registering ? "" : REMEMBER_FIELD}${formError()}${
     registering
       ? submitButton(
           "addPerson",
@@ -98,6 +101,7 @@ function bindAuthForm(mode) {
       state.session = await api.login({
         email: fd.get("email").trim(),
         password: fd.get("password"),
+        remember: fd.get("remember") === "on",
       });
       const destination = state.returnRoute || "/";
       state.returnRoute = null;

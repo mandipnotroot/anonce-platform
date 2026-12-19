@@ -63,7 +63,7 @@ async function credentialService({ mutationFails = false, loginFailure } = {}) {
     sessionStart=async()=>credentialSession;
     vaultOpen=async()=>({masterKey:new Uint8Array(32)});
     cacheState=async()=>{if(failCache)throw Error('private cache failure');};
-    store.state={accountId:'YQ',email:'member@example.test',masterKey:new Uint8Array(32),params:{password_kdf:{}},session:credentialSession};
+    store.state={accountId:'YQ',remember:true,email:'member@example.test',masterKey:new Uint8Array(32),params:{password_kdf:{}},session:credentialSession};
     globalThis.credentialOperations={changePassword,rotateRecovery,recover};
     globalThis.hasActiveState=()=>Boolean(store.state);`,
     context,
@@ -79,6 +79,8 @@ for (const operation of ["changePassword", "rotateRecovery", "recover"]) {
     words: Array(12).fill("old").join(" "),
   };
   for (const loginFailure of ["request", "cache"]) {
+    // Recovery never opts in to the device cache, so it has no cache to fail.
+    if (loginFailure === "cache" && operation === "recover") continue;
     test(`${operation} preserves committed result after ${loginFailure} login failure`, async () => {
       const { context, mutations, words } = await credentialService({
         loginFailure,

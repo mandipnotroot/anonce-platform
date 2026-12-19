@@ -26,6 +26,35 @@
 
 ### Changed
 
+- **BREAKING:** the database schema is version 4 (it was 3). Upgrades and data
+  transfer are unsupported: recreate the database on a new, empty volume;
+  existing accounts and data are not carried over, so everyone registers again.
+- **BREAKING:** Compose reads database credentials from files. Replace
+  `POSTGRES_PASSWORD`, `ANONCE_MEMBER_DB_PASSWORD`, `ANONCE_ANON_DB_PASSWORD`,
+  `DATABASE_URL` and `ANON_DATABASE_URL` with the file paths
+  `ANONCE_DB_ADMIN_PASSWORD_FILE`, `ANONCE_MEMBER_DB_PASSWORD_FILE`,
+  `ANONCE_ANON_DB_PASSWORD_FILE`, `ANONCE_DATABASE_URL_FILE` and
+  `ANONCE_ANON_DATABASE_URL_FILE`. The application accepts `DATABASE_URL_FILE`
+  and `ANON_DATABASE_URL_FILE`; the initialization script accepts
+  `ANONCE_*_DB_PASSWORD_FILE`. See [operations](docs/operations.md#secrets).
+- **BREAKING:** `ANONCE_MAX_RESPONSE_BYTES` must be one of 4096, 16384, 65536,
+  262144 or 524288. Encrypted answers are padded to protocol-fixed classes that
+  no longer depend on the configured limit.
+- The benchmark Compose file no longer publishes its database. Reach it
+  through a short-lived loopback forwarder described in
+  [publication performance](docs/publication-performance.md).
+- The device cache is version 2: opt-in ("Keep this browser unlocked", off by
+  default), limited to an exact allowlist of keys, bound to the credential epoch
+  and expiring after 12 hours. Sign-out also deletes the account's sealed local
+  records.
+- Submission lists include `prepared_message` and `signature` so the creator's
+  browser verifies each authorization, ignores duplicates and flags responses
+  made under an older publication. Pages stop at 4 MiB of ciphertext.
+- Passwords are NFC-normalized before key derivation; strict JSON rejects
+  invalid UTF-8 and case-variant keys.
+- The browser pins the server's identity (deployment ID, CA hash, receipt keys)
+  on first use and blocks the app with a fingerprint comparison screen if it
+  changes.
 - The README was reworked as an open-source project overview, and the documents
   in `docs/` were updated to the current behavior and organized into a book with
   an introduction, getting started guide, HTTP API page and project page.
@@ -59,9 +88,9 @@
   version 2). Opening and closing still use exact server time. Older receipts
   keep exact seconds and verify unchanged; the interface shows a UTC date, and
   results and JSON/CSV exports round down to the day.
-- Encrypted answers are space-padded to 4096, 16384, 65536, 262144, or the
-  configured response limit (smallest that fits, tag included). The limit
-  applies to the unpadded response; older unpadded responses still decrypt. The
+- Encrypted answers are space-padded to the smallest of the fixed classes 4096,
+  16384, 65536, 262144 or 524288 bytes that fits (tag included). The configured
+  limit applies to the unpadded response; older unpadded responses still decrypt. The
   size class remains visible.
 - A background cleanup runs at startup, about every minute, and after a manual
   close, independent of traffic. It deletes expired challenges, sessions, and
@@ -143,14 +172,19 @@
   falling back to built-in defaults, and match the server's 1024-byte prepared
   message limit when reading pending responses.
 
+### Removed
+
+- The plain-environment database secrets in `compose.yaml` and the benchmark
+  Compose file's published database port.
+- Version 1 device-cache objects, which are treated as absent.
+
 ### Fixed
 
 - Text answers are no longer silently cut off at 5,000 characters; responses over
   the configured size limit show an error and keep the typed text.
-- Show a newly created invite link in view, focus and select it, and copy it
-  automatically. When the browser blocks copying, the link stays selected and
-  the message asks for a manual copy. An invite response without a token now
-  reports an error instead of showing a broken link.
+- Show a newly created invite link in view, focus and select it, with a Copy
+  button; nothing is copied until it is used. An invite response without a token
+  now reports an error instead of showing a broken link.
 - Keep the focused skip link above the sticky header and mobile navigation.
 - Keep member role names fully visible in the member list at tablet widths.
 - Let browser setup be retried after a failure without reloading the page, and
@@ -191,6 +225,49 @@
 
 ### Security
 
+- Issuance no longer takes row locks on identity rows. The two foreign keys that
+  wrote transaction IDs onto those rows were replaced by lock-free existence
+  triggers plus delete and truncate guards on accounts and memberships (see
+  [architecture](docs/architecture.md#identity-rows-and-lock-free-parent-checks)).
+  When a review closes, its submissions are copied out, deleted and re-inserted
+  ordered by token hash (fresh TOAST chunks, unrelated physical order, one new
+  transaction ID), its issuer key is cleared and affected tables are vacuumed
+  with `FREEZE`. Dumps, WAL, backups and replicas from before the purge, and the
+  client's own account-side vault writes, keep their original order metadata.
+  Newly saved receipts remain browser-only. The scrub has an independent,
+  bounded budget, not a maximum-volume completion guarantee.
+- Recently successful account/client pairs bypass the account-wide login
+  window; new clients remain exposed to account-wide lockout. Recognition is
+  bounded and ephemeral, subject to expiry, eviction, restart and shared-network
+  tradeoffs. Vault quota accounting sums generated stored object sizes.
+- Device-cache expiry cleanup runs during restore, not proactively before a
+  session. Padding classes are enforced by the browser; the server checks
+  ciphertext length bounds rather than class membership.
+- Per-client and per-account rate limits (login failures, registration, public
+  and member routes), a concurrency bound without client keys on anonymous
+  routes, vault and organization quotas, and database statement, lock and idle
+  timeouts that return `503 server_busy`. Login attempts are reserved before
+  verification and refunded unless they fail with `401`, and a failed login
+  consumes its challenge. Anonymous request bodies are read under a 5-second
+  deadline (`408 request_timeout`) before a concurrency slot is taken. The vault
+  byte quota applies to updates. Review creation checks and spends its challenge
+  before RSA key generation, which is limited to two at a time; invite tokens
+  bind the expiry; the operations cache keeps a UTC date, not a timestamp. The proxy passes `X-Anonce-Client-IP`
+  on non-anonymous routes only.
+- The anonymous database role has column-level grants only, and startup fails if
+  it can read submission ciphertext. The membership CA certificate must match
+  the sealed CA key at startup. Cached operation results no longer hold client
+  ciphertext or invite tokens, and are deleted after 30 days.
+- The proxy also strips `Cookie` and `Authorization` on `/api/public/*`.
+- Images are pinned by digest, GitHub Actions by commit, and checkouts do not
+  persist credentials. npm installs run without lifecycle scripts, and the
+  Alpine image takes current package updates. `golang.org/x/crypto` is v0.62.0.
+- Compose networks isolate the application and database from the Internet; the
+  database container drops capabilities and has a read-only root filesystem; the
+  application logs are bounded, and PostgreSQL statement and connection logging
+  is off.
+- The proxy redirects plain HTTP to `https://<host><uri>` without the internal
+  port.
 - The proxy strips `Forwarded`, `X-Forwarded-For`, `X-Real-IP`,
   `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP`, `User-Agent`,
   `Accept-Language`, `Referer`, and `Sec-CH-UA*` on every route, and `Cookie`
@@ -210,6 +287,9 @@
 - Sign-in and recovery parameter lookups omit credentials.
 - Additional in-memory key material is cleared after use. JavaScript cannot
   guarantee erasure.
+- Membership renewal re-checks approval inside its transaction, constant-time
+  comparisons are used for secrets, and handler panics return a generic 500
+  without request data.
 
 ## [0.1.0] - 2026-12-13
 

@@ -189,7 +189,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @noble/ciphers 2.4.0
+## @noble/ciphers 2.5.0
 
 License: MIT. Source: git+https://github.com/paulmillr/noble-ciphers.git.
 
@@ -220,7 +220,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @noble/curves 2.4.0
+## @noble/curves 2.5.0
 
 License: MIT. Source: git+https://github.com/paulmillr/noble-curves.git.
 
@@ -250,7 +250,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @noble/hashes 2.4.0
+## @noble/hashes 2.5.0
 
 License: MIT. Source: git+https://github.com/paulmillr/noble-hashes.git.
 
@@ -1746,7 +1746,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### golang.org/x/crypto v0.60.0
+### golang.org/x/crypto v0.62.0
 
 Source: https://golang.org/x/crypto. Classification: runtime dependency.
 
@@ -1814,7 +1814,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/sys v0.50.0
+### golang.org/x/sys v0.51.0
 
 Source: https://golang.org/x/sys. Classification: runtime dependency.
 
@@ -1848,7 +1848,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/text v0.44.0
+### golang.org/x/text v0.45.0
 
 Source: https://golang.org/x/text. Classification: runtime dependency.
 

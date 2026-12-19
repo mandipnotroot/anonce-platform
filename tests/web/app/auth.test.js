@@ -373,11 +373,22 @@ test("session restoration completing validation after logout stays detached", as
       openDeviceCache: async () =>
         new TextEncoder().encode(
           JSON.stringify({
-            session: { credential_epoch: "1" },
+            v: 2,
+            accountId: "YQ",
+            email: "member@example.test",
+            credentialEpoch: "1",
+            expiresAt: Date.now() + 3600000,
+            params: {
+              password_kdf: {},
+              recovery_salt: "YQ",
+              account_id: "YQ",
+              credential_epoch: "1",
+            },
             masterKey: "YQ",
-            authSeed: "YQ",
             membershipSeed: "YQ",
             encryptionPrivateKey: "YQ",
+            pendingReviewCreates: {},
+            pendingReviewPublishes: {},
           }),
         ),
     },
@@ -409,6 +420,8 @@ test("registration sends independent encryption key binding and versioned member
     publicKey: new Uint8Array(32).fill(4),
   };
   const signature = new Uint8Array(64).fill(5);
+  const expectedSeed = Buffer.from(membership.seed).toString("base64url"),
+    expectedPrivate = Buffer.from(encryption.privateKey).toString("base64url");
   let plaintext, binding, payload;
   const context = await service({
     C: {
@@ -457,10 +470,11 @@ test("registration sends independent encryption key binding and versioned member
   assert.deepEqual(plaintext, {
     v: 1,
     kind: "membership",
-    encryption_private_key: Buffer.from(encryption.privateKey).toString(
-      "base64url",
-    ),
-    seed: Buffer.from(membership.seed).toString("base64url"),
+    encryption_private_key: expectedPrivate,
+    seed: expectedSeed,
   });
+  // Registration secrets are wiped once registration finishes.
+  assert.ok(membership.seed.every((byte) => byte === 0));
+  assert.ok(encryption.privateKey.every((byte) => byte === 0));
   assert.equal(Object.hasOwn(payload, "encryption_private_key"), false);
 });

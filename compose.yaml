@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 services:
   db:
-    image: postgres:19.0-alpine3.25
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     user: postgres
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -11,13 +11,24 @@ services:
           if [ -s "$$script" ]; then found=1; fi
         done
         [ "$$found" = 1 ] || { echo 'Missing nonempty database initialization scripts' >&2; exit 1; }
-        exec docker-entrypoint.sh postgres
+        exec docker-entrypoint.sh postgres \
+          -c log_statement=none \
+          -c log_min_error_statement=panic \
+          -c log_error_verbosity=terse \
+          -c log_parameter_max_length=0 \
+          -c log_parameter_max_length_on_error=0 \
+          -c log_connections=off \
+          -c log_disconnections=off \
+          -c log_lock_waits=off \
+          -c log_autovacuum_min_duration=-1 \
+          -c track_commit_timestamp=off
     environment:
       POSTGRES_DB: anonce
       POSTGRES_USER: anonce_admin
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a strong database administrator password}
-      ANONCE_MEMBER_DB_PASSWORD: ${ANONCE_MEMBER_DB_PASSWORD:?set member role password}
-      ANONCE_ANON_DB_PASSWORD: ${ANONCE_ANON_DB_PASSWORD:?set anonymous role password}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+      ANONCE_MEMBER_DB_PASSWORD_FILE: /run/secrets/db_member_password
+      ANONCE_ANON_DB_PASSWORD_FILE: /run/secrets/db_anon_password
+    secrets: [db_admin_password, db_member_password, db_anon_password]
     volumes:
       - pgdata:/var/lib/postgresql
       - type: bind
@@ -27,6 +38,10 @@ services:
         bind:
           create_host_path: false
     networks: [database]
+    read_only: true
+    tmpfs: ["/tmp", "/var/run/postgresql"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U anonce_admin -d anonce"]
       interval: 10s
@@ -43,8 +58,8 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set member role URL, never administrator}
-      ANON_DATABASE_URL: ${ANON_DATABASE_URL:?set distinct restricted anonymous role URL}
+      DATABASE_URL_FILE: /run/secrets/database_url
+      ANON_DATABASE_URL_FILE: /run/secrets/anon_database_url
       ANONCE_ORIGIN: https://${ANONCE_DOMAIN:?set deployment hostname}
       ANONCE_ADDR: :8080
       ANONCE_KEY_FILE: /run/secrets/server_key
@@ -55,8 +70,8 @@ services:
       ANONCE_MAX_REVIEW_BYTES: ${ANONCE_MAX_REVIEW_BYTES-524288}
       ANONCE_MAX_DESCRIPTION_BYTES: ${ANONCE_MAX_DESCRIPTION_BYTES-65536}
       ANONCE_MAX_RESPONSE_BYTES: ${ANONCE_MAX_RESPONSE_BYTES-524288}
-    secrets: [server_key]
-    networks: [database, edge]
+    secrets: [server_key, database_url, anon_database_url]
+    networks: [database, app]
     depends_on:
       db:
         condition: service_healthy
@@ -77,7 +92,10 @@ services:
     cpus: 1.0
     pids_limit: 128
     logging:
-      driver: none
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
   caddy:
     build:
       context: .
@@ -91,7 +109,7 @@ services:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [edge]
+    networks: [public, app]
     depends_on:
       app:
         condition: service_healthy
@@ -105,9 +123,12 @@ services:
     logging:
       driver: none
 networks:
+  # Only Caddy has egress. The application and database networks are internal.
+  public: {}
+  app:
+    internal: true
   database:
     internal: true
-  edge: {}
 volumes:
   pgdata:
     name: ${ANONCE_DB_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}
@@ -116,3 +137,13 @@ volumes:
 secrets:
   server_key:
     file: ${ANONCE_SERVER_KEY_FILE:?set host server key path}
+  db_admin_password:
+    file: ${ANONCE_DB_ADMIN_PASSWORD_FILE:?set host path of the database administrator password file}
+  db_member_password:
+    file: ${ANONCE_MEMBER_DB_PASSWORD_FILE:?set host path of the member role password file}
+  db_anon_password:
+    file: ${ANONCE_ANON_DB_PASSWORD_FILE:?set host path of the anonymous role password file}
+  database_url:
+    file: ${ANONCE_DATABASE_URL_FILE:?set host path of the member role URL file, never administrator}
+  anon_database_url:
+    file: ${ANONCE_ANON_DATABASE_URL_FILE:?set host path of the distinct anonymous role URL file}

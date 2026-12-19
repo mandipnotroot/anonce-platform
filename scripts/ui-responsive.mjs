@@ -31,6 +31,25 @@ export const listOrganizations = async () => ({ items: [{ id: "org", name: ${JSO
 export const listReviews = async () => ({ items: [], next: null });
 export const listPendingResponses = async () => ({ items: [] });
 `;
+// The router checks the pinned server identity through the real session module,
+// which would run the cryptography. The mock reproduces its UI-facing surface.
+const mockSession = `
+let change = null, fingerprint = "mVTb9GKal7Bov7RP7UPjzKC39sH7AEamgKdfv4_2-tw";
+export const initialize = async () => {
+  if (change) throw Object.assign(new Error("Server identity changed"), { code: "TRUST_ANCHOR_CHANGED" });
+  return {};
+};
+export const trustChange = () => change;
+export const trustFingerprint = () => fingerprint;
+export const trustPinState = () => "pinned";
+export const groupFingerprint = (value) => String(value ?? "").replace(/(.{4})(?=.)/g, "$1 ");
+export const acceptTrustAnchor = async (served) => {
+  if (!change || change.served !== served) throw new Error("The server identity changed again.");
+  fingerprint = change.served;
+  change = null;
+};
+export const setMockTrustChange = (value) => { change = value; };
+`;
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
   if (pathname === "/js/app/index.js") {
@@ -38,19 +57,33 @@ const server = createServer(async (request, response) => {
     response.end(facade());
     return;
   }
+  if (pathname === "/js/app/session.js") {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end(mockSession);
+    return;
+  }
+  if (pathname === "/api/public/config") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ v: 2 }));
+    return;
+  }
   const file = resolve(root, `.${decodeURIComponent(pathname)}`);
   if (file !== root && !file.startsWith(root + sep)) {
     response.writeHead(404).end();
     return;
   }
+  // Read first: headers cannot be rewritten once a 200 has been sent.
+  let body;
   try {
-    response.writeHead(200, {
-      "content-type": mime[extname(file)] || "application/octet-stream",
-    });
-    response.end(await readFile(file));
+    body = await readFile(file);
   } catch {
     response.writeHead(404).end();
+    return;
   }
+  response.writeHead(200, {
+    "content-type": mime[extname(file)] || "application/octet-stream",
+  });
+  response.end(body);
 });
 
 await mkdir(artifactDir, { recursive: true });

@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/cloudflare/circl/blindsign/blindrsa"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"maps"
@@ -19,9 +20,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+var testClients atomic.Uint32
 
 type testUser struct {
 	id             string
@@ -34,6 +38,10 @@ func request(h http.Handler, method, path string, v any, u *testUser) *httptest.
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
 	r.Header.Set("Origin", "https://anonce.test")
 	r.Header.Set("Content-Type", "application/json")
+	// Every test request comes from its own client so that per-client windows
+	// (registration, general) do not couple unrelated test accounts.
+	n := testClients.Add(1)
+	r.Header.Set("X-Anonce-Client-IP", fmt.Sprintf("10.%d.%d.%d", n>>16&255, n>>8&255, n&255))
 	if u != nil {
 		r.Header.Set("Cookie", cookieName+"="+u.cookie)
 		r.Header.Set("X-CSRF-Token", u.csrf)
@@ -212,7 +220,8 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	if _, e := s.member.Exec(ctx, "DELETE FROM member.vault_objects WHERE account_id=$1 AND id=$2", u.id, conflictID); e != nil {
 		t.Fatal(e)
 	}
-	result(t, request(h, "POST", path, conflictEnv, u), 201)
+	// The failed attempt spent its challenge before key generation; the retry signs a new one.
+	result(t, request(h, "POST", path, signed(t, s, h, u, "review-create", conflict, false), u), 201)
 	deletePath := "/api/member/reviews/" + conflictID
 	deleteEnv := signed(t, s, h, u, "review-delete", revisionRequest{protocol.ID(), "1"}, false)
 	result(t, request(h, "DELETE", deletePath, deleteEnv, u), 200)
@@ -320,7 +329,7 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	assertAccepted := func(stage string, want int64) {
 		t.Helper()
 		var accepted, persisted int64
-		if e := s.anonymous.QueryRow(ctx, "SELECT accepted_count,(SELECT count(*) FROM anon.submissions WHERE review_id=$1) FROM anon.reviews WHERE id=$1", id).Scan(&accepted, &persisted); e != nil {
+		if e := s.member.QueryRow(ctx, "SELECT accepted_count,(SELECT count(*) FROM anon.submissions WHERE review_id=$1) FROM anon.reviews WHERE id=$1", id).Scan(&accepted, &persisted); e != nil {
 			t.Fatal(e)
 		}
 		if accepted != want || persisted != want {
@@ -368,12 +377,13 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 	if e := tx.QueryRow(ctx, "SELECT anon.accept_submission($1,$2,$3,$4,$5,$6,$7,$8,$9)", id, d.Issuer, tokenHash, submissionHash, prepared, sig, enc, ciphertext, json.RawMessage(`{"rollback_fixture":true}`)).Scan(&rolledBackReceipt); e != nil {
 		t.Fatal(e)
 	}
-	var pendingAccepted, pendingRows int64
-	if e := tx.QueryRow(ctx, "SELECT accepted_count,(SELECT count(*) FROM anon.submissions WHERE review_id=$1) FROM anon.reviews WHERE id=$1", id).Scan(&pendingAccepted, &pendingRows); e != nil {
+	// The anonymous role cannot read accepted_count (column grants), only row existence.
+	var pendingRows int64
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM anon.submissions WHERE review_id=$1", id).Scan(&pendingRows); e != nil {
 		t.Fatal(e)
 	}
-	if pendingAccepted != 1 || pendingRows != 1 {
-		t.Fatalf("pending transaction: accepted_count=%d persisted=%d want both 1", pendingAccepted, pendingRows)
+	if pendingRows != 1 {
+		t.Fatalf("pending transaction: persisted=%d want 1", pendingRows)
 	}
 	assertAccepted("uncommitted submission is invisible", 0)
 	if e := tx.Rollback(ctx); e != nil {
@@ -475,7 +485,7 @@ func TestIntegrationWholeFlowConcurrent(t *testing.T) {
 		t.Fatal("missing response")
 	}
 	item := rows["items"].([]any)[0].(map[string]any)
-	if len(item) != 4 || item["enc"] != protocol.B64(enc) || item["ciphertext"] != protocol.B64(ciphertext) {
+	if len(item) != 6 || item["enc"] != protocol.B64(enc) || item["ciphertext"] != protocol.B64(ciphertext) {
 		t.Fatal("reviewer output changed or exposed authorization fields")
 	}
 	listedJSON, e := json.Marshal(item["receipt"])

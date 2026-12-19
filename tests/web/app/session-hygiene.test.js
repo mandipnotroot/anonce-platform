@@ -95,8 +95,11 @@ test("login requests account parameters anonymously and wipes the wrap key", asy
   const params = requests.find(([path]) => path === "/api/member/auth/params");
   assert.equal(params[1].anonymous, true);
   assert.ok(zeroed(context.derived.wrapKey));
-  assert.ok(!zeroed(context.derived.authSeed));
+  // The password-equivalent seed is wiped right after sign-in and never kept.
+  assert.ok(zeroed(context.derived.authSeed));
   assert.equal(context.internals.store.state.accountId, "YQ");
+  assert.ok(!("authSeed" in context.internals.store.state));
+  assert.equal(context.internals.store.state.remember, false);
 });
 
 test("login wipes the sign-in state it replaces", async () => {

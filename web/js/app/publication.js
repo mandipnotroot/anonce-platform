@@ -76,6 +76,13 @@ export async function prepareStagedPublication(reviewId, expectedRevision) {
   });
   checkGeneration(expectedGeneration, s);
   C.validateReviewContent(content, { publish: true });
+  // The server supplies the issuer key; validate it before signing it into the
+  // descriptor (RSA-3072, e=65537, key ID = SHA-256 of the SPKI).
+  await C.validateIssuerKey({
+    issuerKeyId: r.issuer_key_id,
+    issuerPublicKey: r.issuer_public_key,
+  });
+  checkGeneration(expectedGeneration, s);
   const descriptor = {
     v: 3,
     deployment_id: store.config.deployment_id,

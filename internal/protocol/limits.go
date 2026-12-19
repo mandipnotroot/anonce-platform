@@ -3,8 +3,26 @@ package protocol
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 )
+
+// ResponsePaddingClasses are the protocol-fixed ciphertext sizes (bytes,
+// including the 16-byte AEAD tag) every encrypted response is padded to. They
+// do not depend on deployment limits, so a server-chosen limit cannot tag
+// clients by length; max_response_bytes must itself be one of these classes.
+var ResponsePaddingClasses = []int{4096, 16384, 65536, 262144, 524288}
+
+// ResponsePaddedSize returns the smallest class holding size bytes of
+// ciphertext, or false when it exceeds limit or the largest class.
+func ResponsePaddedSize(size, limit int) (int, bool) {
+	for _, class := range ResponsePaddingClasses {
+		if class >= size {
+			return class, class <= limit
+		}
+	}
+	return 0, false
+}
 
 const (
 	MaxDescriptorBytes    = 786432
@@ -47,11 +65,14 @@ func (l Limits) Validate() error {
 		{"max_questions", l.MaxQuestions, 1, d.MaxQuestions},
 		{"max_review_bytes", l.MaxReviewBytes, 1024, d.MaxReviewBytes},
 		{"max_description_bytes", l.MaxDescriptionBytes, 1, d.MaxDescriptionBytes},
-		{"max_response_bytes", l.MaxResponseBytes, 1024, d.MaxResponseBytes},
+		{"max_response_bytes", l.MaxResponseBytes, ResponsePaddingClasses[0], d.MaxResponseBytes},
 	} {
 		if v.value < v.min || v.value > v.max {
 			return fmt.Errorf("%s must be between %d and %d", v.name, v.min, v.max)
 		}
+	}
+	if !slices.Contains(ResponsePaddingClasses, l.MaxResponseBytes) {
+		return fmt.Errorf("max_response_bytes must be one of %v", ResponsePaddingClasses)
 	}
 	if l.MaxDescriptionBytes > l.MaxReviewBytes {
 		return fmt.Errorf("max_description_bytes must not exceed max_review_bytes")

@@ -283,17 +283,16 @@ test("responses are padded with spaces to size buckets and round-trip", async ()
   });
 });
 
-test("padding never exceeds a configured limit and buckets above it collapse to it", async () => {
+test("padding uses protocol-fixed classes and rejects responses whose class exceeds the limit", async () => {
   const base = await overhead();
   try {
-    for (const limit of [1024, 4096, 20000, 262144]) {
+    for (const limit of [4096, 16384, 262144]) {
       await c.initCrypto({
         ...init,
         limits: { ...c.DEFAULT_LIMITS, max_response_bytes: limit },
       });
-      const buckets = [4096, 16384, 65536, 262144].filter((b) => b < limit);
       const expect = (size) =>
-        [...buckets, limit].find((bucket) => bucket >= size);
+        c.RESPONSE_PADDING_CLASSES.find((bucket) => bucket >= size);
       for (const size of [0, 1, 1023, 1024, 4096, 4097, 16384, 16385, 65536]) {
         const text = Math.max(size - base, 1);
         if (text + base > limit) continue;

@@ -439,7 +439,7 @@ test("security copy stays concise and keeps network-correlation limit", () => {
   );
   assert.match(
     respond,
-    /Your response is submitted without account credentials/,
+    /Your response is sent without account credentials after your account is given permission to respond/,
   );
   assert.match(
     respond,
@@ -447,7 +447,7 @@ test("security copy stays concise and keeps network-correlation limit", () => {
   );
   assert.match(
     respond,
-    /Server operator:<\/strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered\. They may also see network addresses and timing, which could be used to link you to a response/,
+    /Server operator:<\/strong> can see that your account requested permission to respond, but not your answers, as long as the app they serve has not been altered\. They may also see network addresses and timing, which can help link your activity to a response/,
   );
   assert.match(
     respond,

@@ -9,7 +9,8 @@ test:
 vet:
 	go vet ./...
 browser:
-	npm ci
+	npm ci --ignore-scripts
+	npm rebuild esbuild
 	npm run build
 	npm test
 	npm run test:interop

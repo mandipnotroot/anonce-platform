@@ -18,7 +18,8 @@
 | Certificates / RSA public keys                          | DER X.509 / DER SubjectPublicKeyInfo                                              |
 | ChaCha20-Poly1305 nonces / tags                         | 12 bytes / 16 bytes                                                               |
 
-- Reject invalid lengths, noncanonical encodings, duplicate or unknown JSON fields, and trailing JSON values.
+- Reject invalid lengths, noncanonical encodings, invalid UTF-8, duplicate or unknown JSON fields, and trailing JSON values.
+- Strict JSON also rejects, at every depth, an object key that matches a destination field only case-insensitively (for example `Review_ID`), so Go and browser parsers accept the same documents.
 - Trailing JSON whitespace is allowed.
 
 - Define `E(label,...fields)` as `ASCII("ANONCE") || 0x01 || U16BE(label byte length) || ASCII(label) || U16BE(field count) || concat(U32BE(field length) || field)`.
@@ -89,18 +90,22 @@
 | CAS                             | `expected_revision="0"` creates revision `"1"`; updates increment by one                                                                              |
 | Contents                        | Membership seed, review content and recipient keys, pending issuance state, tokens, and exact pending submissions; plaintext never reaches the server |
 
-- Same-device automatic unlock persists a nonextractable HKDF CryptoKey in IndexedDB and derives an in-memory ChaCha cache key for encrypted V/private state.
+- Passwords are normalized to Unicode NFC before UTF-8 encoding and Argon2id, so equivalent compositions derive the same keys.
+- Opt-in same-device unlock ("Keep this browser unlocked", off by default) persists a nonextractable HKDF CryptoKey in IndexedDB and derives an in-memory ChaCha cache key for encrypted V/private state.
+- Device cache v2 object: `{v:2,nonce,ciphertext}`; AAD is `E('device-cache-v2',deployment,account_id,U64(credential_epoch))`. Version 1 objects are rejected and treated as absent. The plaintext is an exact-key allowlist (`v`, `accountId`, `email`, `credentialEpoch`, `expiresAt`, `params`, `masterKey`, `membershipSeed`, `encryptionPrivateKey`, `pendingReviewCreates`, `pendingReviewPublishes`); it holds no authentication seed, CSRF token or session object. `expiresAt` is at most 12 hours after sign-in; an expired, epoch-mismatched or undecryptable cache is deleted. The AAD binds the credential epoch, not a revision, so someone with profile access can restore an older cache from the same epoch.
 - Membership vault plaintext is exactly `{v:1,kind:'membership',seed,encryption_private_key}`; both private fields encode 32 bytes.
 - Registration binds the independent account X25519 public key with the membership Ed25519 key.
 - See [member key delivery](member-key-delivery.md) for the binding transcript, unlock checks, and encrypted device-cache state.
 - This trusted-origin capability is not password-gated defense against malicious served code, XSS, or profile backups.
-- Logout deletes capability/cache and invalidates in-flight work in the current tab.
+- Logout deletes capability/cache and the account's sealed local records, and invalidates in-flight work in the current tab.
 - Registration, review mutations, response persistence, and decrypted review/result
   returns are bound to their originating session; sensitive page callbacks also
   check the current route.
 - These guards cannot undo requests already dispatched, revoke copied content, or
   erase another tab's memory. Close other tabs on shared devices.
 - Password/phrase changes preserve V/data through wrapping; they do not repair old snapshot compromise.
+
+- Expired device-cache records are cleaned during restore after the session lookup, not proactively before a session.
 
 ## Reviews and blind authorizations
 
@@ -241,7 +246,8 @@ Use established libraries, not homegrown primitives.
 - These are different objects and limits.
 - Before issuance, the browser preflights the exact response plaintext UTF-8 length plus the 16-byte tag; the server rejects oversized response ciphertext.
 - The browser checks `max_response_bytes` against the unpadded response (plaintext plus tag), so padding never makes an acceptable answer too large; the server still rejects any ciphertext over the limit.
-- The browser pads the response plaintext with ASCII spaces (valid JSON whitespace) before HPKE sealing. Ciphertext length, including the 16-byte tag, is the smallest of 4096, 16384, 65536, 262144, or `max_response_bytes` that fits; sizes at or above the configured limit are replaced by the limit, so a ciphertext never exceeds it.
+- The browser pads the response plaintext with ASCII spaces (valid JSON whitespace) before HPKE sealing. Ciphertext length, including the 16-byte tag, is the smallest protocol-fixed class that fits: 4096, 16384, 65536, 262144 or 524288 bytes. The classes do not depend on the configured limit.
+- `max_response_bytes` must itself be one of these classes (minimum 4096); the browser rejects a response whose class exceeds it. The server enforces ciphertext length bounds, not membership in the padding classes.
 - Readers accept the trailing whitespace; older unpadded responses still decrypt.
 - Padding hides exact length only: the size class, timing, and other metadata remain visible.
 - Registration accepts at most 32 initial `vault_objects`.
@@ -284,6 +290,19 @@ Use established libraries, not homegrown primitives.
 - Issuance, validation rejection, rollback, exact retries, and conflicting replays do not increment `accepted_count`.
 - This counts committed encrypted records, not proven-valid plaintext: the server cannot decrypt answers.
 - Reviewers isolate unreadable or invalid responses, display their status, and report them in exports without blocking valid records.
+
+## Test vectors
+
+Committed vectors in [`testdata/`](https://github.com/mandipnotroot/anonce-platform/tree/main/testdata) are shared by Go and browser tests:
+
+| File                                                                            | Content                                                                                           |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `encoding-context-v1.json`                                                      | `E()` encodings                                                                                   |
+| `challenge-v1.json`, `member-key-binding-v1.json`                               | Challenge transcript and membership encryption-key binding signature                              |
+| `authorization-v1.json`                                                         | Authorization prefix, prepared message, token, submission and response hashes                     |
+| `trust-fingerprint-v1.json`                                                     | Trust-anchor fingerprint                                                                          |
+| `kdf-v1.json`, `vault-v1.json`, `device-cache-v2.json`, `hpke-contexts-v1.json` | Password and recovery derivation (including non-NFC input), vault, device cache and HPKE contexts |
+| `receipt-v2.json`, `review-content-v1.json`                                     | Receipts and review content                                                                       |
 
 ## Browser implementation references
 

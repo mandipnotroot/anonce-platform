@@ -8,18 +8,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           cache: false
       - run: make fmt-check
       - run: go test -race ./...
       - run: go vet ./...
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.15.0"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
       - run: npm run build
       - run: npm test
       - run: npm run test:interop
@@ -32,8 +35,10 @@ jobs:
       ANONCE_TEST_ANON_DATABASE_URL: postgres://anonce_anon:ci-anonymous-only@127.0.0.1:5432/anonce?sslmode=disable
       ANONCE_TEST_INIT_DATABASE_URL: postgres://anonce_member:ci-member-only@127.0.0.1:5432/anonce_init?sslmode=disable
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           cache: false
@@ -50,7 +55,7 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/db/init,target=/docker-entrypoint-initdb.d,readonly" \
             --health-cmd 'pg_isready -h 127.0.0.1 -U anonce_admin -d anonce' \
             --health-interval 2s --health-timeout 5s --health-retries 30 \
-            postgres:19.0-alpine3.25
+            postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
           for attempt in $(seq 1 60); do
             status=$(docker inspect --format '{{.State.Health.Status}}' anonce-test-db)
             if [ "$status" = healthy ]; then
@@ -71,21 +76,32 @@ jobs:
     timeout-minutes: 20
     env:
       COMPOSE_PROJECT_NAME: anonce-ci
-      POSTGRES_PASSWORD: ci-admin-only
-      ANONCE_MEMBER_DB_PASSWORD: ci-member-only
-      ANONCE_ANON_DB_PASSWORD: ci-anonymous-only
-      DATABASE_URL: postgres://anonce_member:ci-member-only@db:5432/anonce?sslmode=disable
-      ANON_DATABASE_URL: postgres://anonce_anon:ci-anonymous-only@db:5432/anonce?sslmode=disable
       ANONCE_DOMAIN: anonce.invalid
       ANONCE_SOURCE_URL: https://github.com/mandipnotroot/anonce-platform
     steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Create disposable dummy key file
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create disposable dummy secret files
         run: |
           umask 077
-          export ANONCE_SERVER_KEY_FILE="$RUNNER_TEMP/anonce-ci-server-key"
-          printf 'ANONCE_SERVER_KEY_FILE=%s\n' "$ANONCE_SERVER_KEY_FILE" >> "$GITHUB_ENV"
-          printf '%s' 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' > "$ANONCE_SERVER_KEY_FILE"
+          dir="$RUNNER_TEMP/anonce-ci-secrets"
+          mkdir "$dir"
+          printf 'ANONCE_CI_SECRET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          printf '%s' 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' > "$dir/server_key"
+          printf '%s' 'ci-admin-only' > "$dir/db_admin_password"
+          printf '%s' 'ci-member-only' > "$dir/db_member_password"
+          printf '%s' 'ci-anonymous-only' > "$dir/db_anon_password"
+          printf '%s' 'postgres://anonce_member:ci-member-only@db:5432/anonce?sslmode=disable' > "$dir/database_url"
+          printf '%s' 'postgres://anonce_anon:ci-anonymous-only@db:5432/anonce?sslmode=disable' > "$dir/anon_database_url"
+          {
+            printf 'ANONCE_SERVER_KEY_FILE=%s/server_key\n' "$dir"
+            printf 'ANONCE_DB_ADMIN_PASSWORD_FILE=%s/db_admin_password\n' "$dir"
+            printf 'ANONCE_MEMBER_DB_PASSWORD_FILE=%s/db_member_password\n' "$dir"
+            printf 'ANONCE_ANON_DB_PASSWORD_FILE=%s/db_anon_password\n' "$dir"
+            printf 'ANONCE_DATABASE_URL_FILE=%s/database_url\n' "$dir"
+            printf 'ANONCE_ANON_DATABASE_URL_FILE=%s/anon_database_url\n' "$dir"
+          } >> "$GITHUB_ENV"
       - name: Validate Compose configuration with a public hostname
         run: docker compose -f compose.yaml config --quiet
       - name: Validate Compose configuration with a local hostname
@@ -94,6 +110,6 @@ jobs:
         run: docker compose -f compose.yaml config --quiet
       - name: Build application and proxy images without publishing
         run: docker compose -f compose.yaml build app caddy
-      - name: Remove disposable dummy key file
+      - name: Remove disposable dummy secret files
         if: always()
-        run: rm -f -- "$ANONCE_SERVER_KEY_FILE"
+        run: rm -rf -- "$ANONCE_CI_SECRET_DIR"

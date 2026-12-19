@@ -68,9 +68,12 @@ with sound effects.</sub>
 - Public password-derived keys allow offline guessing; use strong unique
   passwords.
 - Issuance and submission records are not fully unlinkable. While both exist,
-  database row order and transaction IDs (`xmin`, `ctid`) can link them;
-  backups, WAL and not-yet-vacuumed storage may retain deleted rows; count
-  changes while a review is open reveal arrival times.
+  row order (`ctid`) can link them. Issuance leaves no transaction ID on
+  identity rows, and closing a review re-inserts its submissions in a different order and vacuums them, but
+  backups, WAL and snapshots taken earlier may retain old row versions; count
+  changes while a review is open reveal arrival times. Authorization and the
+  immediately following credential-free submission are separate requests, but
+  observers can correlate their timing.
 
 See [architecture and trust boundaries](architecture.md) and the
 [security policy](https://github.com/mandipnotroot/anonce-platform/blob/main/SECURITY.md#security-limitations).

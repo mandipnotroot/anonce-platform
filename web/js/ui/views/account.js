@@ -14,7 +14,12 @@ import {
   recoveryPhrasePanel,
 } from "../components/recovery-phrase.js";
 import { toast } from "../components/toast.js";
-import { say } from "../format.js";
+import {
+  groupFingerprint,
+  trustFingerprint,
+  trustPinState,
+} from "../../app/session.js";
+import { esc, say } from "../format.js";
 import { go, isCurrentLoadState, load, routeHash } from "../navigation.js";
 import { state } from "../state.js";
 import { renderAuth } from "./auth.js";
@@ -22,8 +27,18 @@ import { renderAuth } from "./auth.js";
 function sectionTitle(text) {
   return `<h2 class="section-title">${text}</h2>`;
 }
+// The pinned server identity, for comparing with one published elsewhere.
+function identityMarkup() {
+  const fingerprint = trustFingerprint();
+  if (!fingerprint) return "";
+  const note =
+    trustPinState() === "unavailable"
+      ? "This browser cannot save the server’s identity, so it cannot warn you if the identity changes. Compare the fingerprint with one your organization published."
+      : "This browser remembers this fingerprint of the server’s identity and warns you if it changes. It cannot protect the first visit.";
+  return `<section class="card card-stack"><div>${sectionTitle("Server identity")}<p class="subtitle" id="identity-note">${note}</p></div><p class="label" id="identity-label">Fingerprint</p><code class="fingerprint">${esc(groupFingerprint(fingerprint))}</code></section>`;
+}
 function accountMarkup() {
-  return `${head("Account & recovery", state.session.email ? `Signed in as ${state.session.email}` : "")}<section class="card card-stack">${sectionTitle("Change password")}<form id="password" class="form">${passwordField({ id: "current-password", name: "currentPassword", label: "Current password", autocomplete: "current-password" })}${passwordField({ id: "new-password", name: "newPassword", label: "New password", autocomplete: "new-password", minlength: 12, help: "At least 12 characters." })}${formError()}<div class="form-actions">${submitButton("password", "Update password", "Updating…")}</div></form></section><section class="card card-stack"><div>${sectionTitle("Recovery phrase")}<p class="subtitle">Replacing it disables your old phrase.</p></div><form id="rotate" class="form">${passwordField({ id: "rotate-password", name: "currentPassword", label: "Confirm with current password", autocomplete: "current-password" })}${formError()}<div class="form-actions">${submitButton("recovery", "Replace recovery phrase", "Replacing…", "secondary")}</div></form><div id="new-phrase" hidden></div></section><section class="card account-row"><div>${sectionTitle("Sign out")}<p class="subtitle">You will need your password to sign in again.</p></div>${actionButton("signOut", "Sign out", 'id="logout"', "secondary")}</section>`;
+  return `${head("Account & recovery", state.session.email ? `Signed in as ${state.session.email}` : "")}<section class="card card-stack">${sectionTitle("Change password")}<form id="password" class="form">${passwordField({ id: "current-password", name: "currentPassword", label: "Current password", autocomplete: "current-password" })}${passwordField({ id: "new-password", name: "newPassword", label: "New password", autocomplete: "new-password", minlength: 12, help: "At least 12 characters." })}${formError()}<div class="form-actions">${submitButton("password", "Update password", "Updating…")}</div></form></section><section class="card card-stack"><div>${sectionTitle("Recovery phrase")}<p class="subtitle">Replacing it disables your old phrase.</p></div><form id="rotate" class="form">${passwordField({ id: "rotate-password", name: "currentPassword", label: "Confirm with current password", autocomplete: "current-password" })}${formError()}<div class="form-actions">${submitButton("recovery", "Replace recovery phrase", "Replacing…", "secondary")}</div></form><div id="new-phrase" hidden></div></section>${identityMarkup()}<section class="card account-row"><div>${sectionTitle("Sign out")}<p class="subtitle">You will need your password to sign in again.</p></div>${actionButton("signOut", "Sign out", 'id="logout"', "secondary")}</section>`;
 }
 export async function changePassword(fd, form) {
   // The request outlives the page: remember which render it belongs to.

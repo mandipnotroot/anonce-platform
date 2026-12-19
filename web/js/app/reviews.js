@@ -128,14 +128,24 @@ export async function createReview({ orgId, title, maxResponses = 1 }) {
       if (!["NOT_FOUND", "not_found"].includes(e.code)) throw e;
     }
   }
-  const r = await signed(
-    `/api/member/orgs/${orgId}/reviews`,
-    "review-create",
-    pending.payload,
-    { membership_sig: s.membershipSeed },
-    "POST",
-    expectedGeneration,
-  );
+  let r;
+  try {
+    r = await signed(
+      `/api/member/orgs/${orgId}/reviews`,
+      "review-create",
+      pending.payload,
+      { membership_sig: s.membershipSeed },
+      "POST",
+      expectedGeneration,
+    );
+  } catch (e) {
+    checkGeneration(expectedGeneration, s);
+    if (e?.status !== 409) throw e;
+    // A retry of a create that already committed: the review is ours if it exists.
+    r = await request(`/api/member/reviews/${pending.payload.review_id}`);
+    checkGeneration(expectedGeneration, s);
+    if (r?.is_creator !== true) throw e;
+  }
   checkGeneration(expectedGeneration, s);
   pendingCreates.delete(slot);
   delete s.pendingReviewCreates?.[orgId];

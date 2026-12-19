@@ -8,6 +8,7 @@
 	}
 }
 # Strip client-identifying and fingerprinting headers on every upstream request.
+# Routes outside /api/anon/* then replace X-Anonce-Client-IP (set overrides client input).
 (strip_client_identity) {
 	header_up -Forwarded
 	header_up -X-Forwarded-For
@@ -20,6 +21,10 @@
 	header_up -Referer
 	header_up -Sec-CH-UA*
 }
+# Explicit redirect: the automatic one would point at the internal HTTPS port.
+http://{$ANONCE_DOMAIN} {
+	redir https://{host}{uri} permanent
+}
 {$ANONCE_DOMAIN} {
 	# Advertise the published HTTPS port, not the internal listener port.
 	header Alt-Svc "h3=\":443\"; ma=2592000"
@@ -27,15 +32,27 @@
 	@anonymous path /api/anon/*
 	handle @anonymous {
 		reverse_proxy app:8080 {
-			# Anonymous routes must never carry session or auth material.
+			# Anonymous routes must never carry session, auth or client-address material.
+			header_up -Cookie
+			header_up -Authorization
+			header_up -X-Anonce-Client-IP
+			import strip_client_identity
+		}
+	}
+	@public path /api/public/*
+	handle @public {
+		reverse_proxy app:8080 {
 			header_up -Cookie
 			header_up -Authorization
 			import strip_client_identity
+			# Rate-limit key only; the app hashes it in memory and never stores or logs it.
+			header_up X-Anonce-Client-IP {client_ip}
 		}
 	}
 	handle {
 		reverse_proxy app:8080 {
 			import strip_client_identity
+			header_up X-Anonce-Client-IP {client_ip}
 		}
 	}
 }

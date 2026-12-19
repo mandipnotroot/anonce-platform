@@ -26,7 +26,7 @@ test("limits require the complete safe public contract and return frozen copies"
     max_questions: 2,
     max_review_bytes: 2048,
     max_description_bytes: 12,
-    max_response_bytes: 1024,
+    max_response_bytes: 4096,
   };
   await isolated.initCrypto({ ...init, limits });
   limits.max_questions = 1;
@@ -101,7 +101,10 @@ test("limits require the complete safe public contract and return frozen copies"
       { ...c.DEFAULT_LIMITS, [key]: Number.MAX_SAFE_INTEGER + 1 },
     ]),
     { ...c.DEFAULT_LIMITS, max_review_bytes: 1024 },
-    { ...c.DEFAULT_LIMITS, max_response_bytes: 1023 },
+    { ...c.DEFAULT_LIMITS, max_response_bytes: 1024 },
+    { ...c.DEFAULT_LIMITS, max_response_bytes: 4095 },
+    { ...c.DEFAULT_LIMITS, max_response_bytes: 20000 },
+    { ...c.DEFAULT_LIMITS, max_response_bytes: 524287 },
   ]) {
     await assert.rejects(
       isolated.initCrypto({ ...init, limits: invalid }),

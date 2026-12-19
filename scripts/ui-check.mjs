@@ -18,6 +18,25 @@ const mime = {
   ".woff2": "font/woff2",
   ".svg": "image/svg+xml",
 };
+// The router checks the pinned server identity through the real session module,
+// which would run the cryptography. The mock reproduces its UI-facing surface.
+const mockSession = `
+let change = null, fingerprint = "mVTb9GKal7Bov7RP7UPjzKC39sH7AEamgKdfv4_2-tw";
+export const initialize = async () => {
+  if (change) throw Object.assign(new Error("Server identity changed"), { code: "TRUST_ANCHOR_CHANGED" });
+  return {};
+};
+export const trustChange = () => change;
+export const trustFingerprint = () => fingerprint;
+export const trustPinState = () => "pinned";
+export const groupFingerprint = (value) => String(value ?? "").replace(/(.{4})(?=.)/g, "$1 ");
+export const acceptTrustAnchor = async (served) => {
+  if (!change || change.served !== served) throw new Error("The server identity changed again.");
+  fingerprint = change.served;
+  change = null;
+};
+export const setMockTrustChange = (value) => { change = value; };
+`;
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
   if (pathname === "/js/app/index.js") {
@@ -25,19 +44,33 @@ const server = createServer(async (request, response) => {
     response.end(mockModule);
     return;
   }
+  if (pathname === "/js/app/session.js") {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end(mockSession);
+    return;
+  }
+  if (pathname === "/api/public/config") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ v: 2 }));
+    return;
+  }
   const file = resolve(root, `.${decodeURIComponent(pathname)}`);
   if (file !== root && !file.startsWith(root + sep)) {
     response.writeHead(404).end();
     return;
   }
+  // Read first: headers cannot be rewritten once a 200 has been sent.
+  let body;
   try {
-    response.writeHead(200, {
-      "content-type": mime[extname(file)] || "application/octet-stream",
-    });
-    response.end(await readFile(file));
+    body = await readFile(file);
   } catch {
     response.writeHead(404).end();
+    return;
   }
+  response.writeHead(200, {
+    "content-type": mime[extname(file)] || "application/octet-stream",
+  });
+  response.end(body);
 });
 
 const mockModule = `
@@ -89,13 +122,13 @@ let mockReviews=[],mockPending=[];
 export const setMockReviews=(items,pending=[])=>{mockReviews=items;mockPending=pending};
 export const listReviews=async()=>{reviewStarted++;if(failReviews)throw new Error("Reviews unavailable");if(!reviewHold)return {items:mockReviews,next:null};const value=await reviewHold;reviewFinished++;return value};
 export const listPendingResponses=async()=>{pendingStarted++;if(failPending)throw new Error("Pending responses unavailable");if(!pendingHold)return {items:mockPending};const value=await pendingHold;pendingFinished++;return value};
-export const createReview=async(input)=>{reviewCreates.push(input);return {id:"created-review",org_id:"org",title:"Draft review",status:"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[]}};
+export const createReview=async(input)=>{reviewCreates.push(input);return {id:"BBBBBBBBBBBBBBBBBBBBBg",org_id:"org",title:"Draft review",status:"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[]}};
 export const updateReview=async(input)=>{reviewUpdates.push(input);if(failNextReviewUpdate){failNextReviewUpdate=false;throw new Error("Temporary save failure")}return {}};
 export const publishReview=async()=>({});
 export const prepareResponse=async({answers})=>{if(answers.some(a=>String(a.value).length>6000))throw Object.assign(new Error("RESPONSE_TOO_LARGE"),{code:"RESPONSE_TOO_LARGE",size:524300,limit:524288});return {pendingId:"pending-response"}};
 export const submitResponse=async()=>({status:"accepted",receipt:{version:1,signature:"mock-signed-receipt"}});
 export const lookupReceipt=async()=>({status:"accepted",receipt:{version:1,signature:"mock-signed-receipt"}});
-export const getReview=async({reviewId})=>({id:reviewId,org_id:reviewId==="review"?"other":"org",title:reviewId==="review"?"Demo review":"Draft review",description:"Share feedback",status:reviewId==="review"?"closed":"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[{id:"question-1",text:"What should change?",type:"text",required:true,options:[]}]});
+export const getReview=async({reviewId})=>({id:reviewId,org_id:reviewId==="AAAAAAAAAAAAAAAAAAAAAA"?"other":"org",title:reviewId==="AAAAAAAAAAAAAAAAAAAAAA"?"Demo review":"Draft review",description:"Share feedback",status:reviewId==="AAAAAAAAAAAAAAAAAAAAAA"?"closed":"draft",creator_account_id:"acct",is_creator:true,revision:1,questions:[{id:"question-1",text:"What should change?",type:"text",required:true,options:[]}]});
 export const listResponses=async()=>({items:[{id:"r1",acceptedAt:"2026-01-01T00:00:00Z",status:"invalid",error:"RESPONSE_UNREADABLE",answers:[]}],next:null});
 `;
 
@@ -1151,8 +1184,10 @@ try {
     (await import("/js/app/index.js")).setMemberPages(1),
   );
 
-  // Invite link creation: the link must be visible, focused, selected and
-  // copied (when the clipboard allows it) without a second user action.
+  // Invite link creation: the link must be visible, focused and selected, and
+  // is copied only by the explicit Copy button, never implicitly.
+  const inviteCreated =
+    "Invite link created. Use Copy to copy it, then share it with one person.";
   const inviteLink = `http://127.0.0.1:${port}/index.html#/invite/mock-invite-token`;
   const dismissToasts = () =>
     page
@@ -1224,7 +1259,7 @@ try {
     await createInviteLink();
     await page
       .locator("#toast-region")
-      .getByText("Invite link created and copied.", { exact: true })
+      .getByText(inviteCreated, { exact: true })
       .waitFor();
     const created = await inviteState("created");
     assert.equal(created.value, inviteLink, `invite link text at ${at}`);
@@ -1234,8 +1269,8 @@ try {
     assert.equal(created.selected, true, `invite field not selected at ${at}`);
     assert.equal(
       await page.evaluate(() => navigator.clipboard.readText()),
-      inviteLink,
-      `invite link was not copied at ${at}`,
+      "stale",
+      `invite link was copied implicitly at ${at}`,
     );
     assert.equal(
       await page.locator("#toast-region .toast-error").count(),
@@ -1267,9 +1302,7 @@ try {
       await createInviteLink();
       await page
         .locator("#toast-region")
-        .getByText("Invite link created. Copy it from the field.", {
-          exact: true,
-        })
+        .getByText(inviteCreated, { exact: true })
         .waitFor();
       const failed = await inviteState(mode);
       assert.equal(failed.value, inviteLink, `${mode} link text at ${at}`);
@@ -1297,6 +1330,73 @@ try {
       });
     }
   }
+  // A changed server identity blocks every flow until it is explicitly
+  // trusted; the blocking screen is keyboard operable.
+  const pinnedFingerprint = "mVTb9GKal7Bov7RP7UPjzKC39sH7AEamgKdfv4_2-tw",
+    newFingerprint = "qrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456";
+  await page.evaluate(
+    async ([pinned, served]) =>
+      (await import("/js/app/session.js")).setMockTrustChange({
+        pinned,
+        served,
+        reason: "ca",
+      }),
+    [pinnedFingerprint, newFingerprint],
+  );
+  await page.evaluate(() => {
+    location.hash = "#/account";
+  });
+  const trustHeading = page.getByRole("heading", {
+    name: "Server identity changed",
+  });
+  await trustHeading.waitFor();
+  assert.equal(
+    await trustHeading.evaluate((node) => node === document.activeElement),
+    true,
+    "trust screen heading not focused",
+  );
+  assert.equal(await page.locator("#respond, #change-password").count(), 0);
+  assert.equal(
+    await page.locator("code.fingerprint[tabindex], code[aria-label]").count(),
+    0,
+    "fingerprints must not be focusable or named",
+  );
+  const shownFingerprints = await page
+    .locator("code.fingerprint")
+    .allTextContents();
+  assert.deepEqual(shownFingerprints, [
+    "mVTb 9GKa l7Bo v7RP 7UPj zKC3 9sH7 AEam gKdf v4_2 -tw",
+    "qrst uvwx yzAB CDEF GHIJ KLMN OPQR STUV WXYZ 0123 456",
+  ]);
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "trust-retry",
+  );
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "trust-accept",
+  );
+  assert.notEqual(
+    await page
+      .locator("#trust-accept")
+      .evaluate((node) => getComputedStyle(node).outlineStyle),
+    "none",
+    "trust button has no visible focus indicator",
+  );
+  await page.keyboard.press("Enter");
+  await trustHeading.waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "Account & recovery" }).waitFor();
+  assert.equal(
+    await page.locator("code.fingerprint").textContent(),
+    "qrst uvwx yzAB CDEF GHIJ KLMN OPQR STUV WXYZ 0123 456",
+    "accepted fingerprint not shown on the account page",
+  );
+  await page.evaluate(() => {
+    location.hash = "#/orgs";
+  });
+  await page.getByRole("heading", { name: "Organizations" }).first().waitFor();
   await page.setViewportSize({ width: 320, height: 720 });
 
   for (const id of ["pending-org", "revoked-org"]) {
@@ -1629,7 +1729,7 @@ try {
     .waitFor();
 
   await page.evaluate(() => {
-    location.hash = "#/review/review/results";
+    location.hash = "#/review/AAAAAAAAAAAAAAAAAAAAAA/results";
   });
   await page
     .getByText("This response could not be decrypted or validated.")
@@ -1883,7 +1983,7 @@ try {
   await page.getByRole("button", { name: "Publish review" }).click();
   await page.locator("#toast-region").getByText("Review published.").waitFor();
   await page.evaluate(() => {
-    location.hash = "#/respond/review";
+    location.hash = "#/respond/AAAAAAAAAAAAAAAAAAAAAA";
   });
   await page.getByRole("heading", { name: "Demo review" }).waitFor();
   await captures("response-form");
@@ -1915,6 +2015,11 @@ try {
   await page.getByText("Review creator:", { exact: true }).waitFor();
   await page.getByText("Server operator:", { exact: true }).waitFor();
   await page.getByText("Keep in mind:", { exact: true }).waitFor();
+  await page
+    .getByText(
+      /network addresses and timing, which can help link your activity to a response/i,
+    )
+    .waitFor();
   await page.keyboard.press("Enter");
   assert.equal(await visibility.evaluate((el) => el.open), false);
   // An over-long answer is blocked inline, kept intact, and never cut.

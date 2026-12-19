@@ -4,7 +4,8 @@ import * as C from "../../dist/crypto.bundle.js";
 import { request, setCSRF, jsonBytes, toWire } from "../lib/api.js";
 import {
   getDeviceRecord,
-  deleteDeviceRecord,
+  deleteByPrefix,
+  clearDeviceRecords,
 } from "../../dist/storage.bundle.js";
 import { random, id, bytes, wipe, isSignedOut } from "./util.js";
 import {
@@ -16,7 +17,14 @@ import {
   wipeState,
   clearPendingCreates,
 } from "./session.js";
-import { deviceKey, cacheState } from "./device-cache.js";
+import {
+  deviceKey,
+  cacheState,
+  checkDeviceCache,
+  deleteDeviceCache,
+  DEVICE_CACHE_LIFETIME_MS,
+} from "./device-cache.js";
+import { startQueue, stopQueue } from "./receipts.js";
 import { signed } from "./member-request.js";
 import {
   vaultOpen,
@@ -69,44 +77,81 @@ export async function getSession() {
     const key = await deviceKey(s.account_id);
     try {
       const object = await getDeviceRecord("cache:" + s.account_id);
-      if (!key || !object) return null;
-      const cached = JSON.parse(
-        new TextDecoder().decode(
-          await C.openDeviceCache({
-            key,
-            accountId: bytes(s.account_id),
-            object,
-          }),
-        ),
-      );
-      if (cached.session.credential_epoch !== s.credential_epoch) return null;
+      if (!key || !object) {
+        // A half-present cache is unusable; do not leave it behind.
+        if (key || object) await deleteDeviceCache(s.account_id);
+        return null;
+      }
+      let cached;
+      try {
+        // The credential epoch is part of the AAD: a cache sealed under another
+        // epoch (or format version) fails authentication here.
+        const plaintext = await C.openDeviceCache({
+          key,
+          accountId: bytes(s.account_id),
+          credentialEpoch: String(s.credential_epoch),
+          object,
+        });
+        try {
+          cached = checkDeviceCache(
+            JSON.parse(new TextDecoder().decode(plaintext)),
+          );
+        } finally {
+          plaintext.fill(0);
+        }
+      } catch {
+        cached = undefined;
+      }
+      if (
+        !cached ||
+        cached.accountId !== s.account_id ||
+        cached.credentialEpoch !== String(s.credential_epoch)
+      ) {
+        await deleteDeviceCache(s.account_id);
+        return null;
+      }
       const restored = {
-        ...cached,
+        accountId: cached.accountId,
+        email: cached.email,
+        params: cached.params,
         masterKey: bytes(cached.masterKey),
-        authSeed: bytes(cached.authSeed),
         membershipSeed: bytes(cached.membershipSeed),
         encryptionPrivateKey: bytes(cached.encryptionPrivateKey),
+        pendingReviewCreates: cached.pendingReviewCreates,
+        pendingReviewPublishes: cached.pendingReviewPublishes,
+        remember: true,
+        cacheExpiresAt: cached.expiresAt,
         session: s,
       };
-      await validateMemberKeys(restored, await request("/api/member/vault"));
+      try {
+        await validateMemberKeys(restored, await request("/api/member/vault"));
+      } catch (e) {
+        wipeState(restored);
+        throw e;
+      }
       if (store.generation !== expectedGeneration) {
         wipeState(restored);
         return null;
       }
       store.state = restored;
+      startQueue();
       return sessionView(s);
     } finally {
       wipe(key);
     }
   } catch (e) {
     if (store.generation !== expectedGeneration) return null;
-    if (isSignedOut(e)) return null;
+    if (isSignedOut(e)) {
+      // No session is left to restore into: nothing cached may outlive it.
+      await clearDeviceRecords().catch(() => {});
+      return null;
+    }
     throw e;
   }
   return null;
 }
 export async function login(
-  { email, password },
+  { email, password, remember = false },
   expectedGeneration = ++store.generation,
 ) {
   checkGeneration(expectedGeneration);
@@ -130,17 +175,16 @@ export async function login(
       "login-password",
       expectedGeneration,
     );
+    // The seed only proves the password to the server; it is never kept.
+    wipe(derived.authSeed);
     session = { ...session, ...(await request("/api/member/me")) };
     checkGeneration(expectedGeneration);
     unlocked = await vaultOpen(params.account_id, derived, "password");
-  } catch (e) {
-    wipe(derived.authSeed);
-    throw e;
   } finally {
-    wipe(derived.wrapKey);
+    wipe(derived.authSeed, derived.wrapKey);
   }
   if (store.generation !== expectedGeneration) {
-    wipeState({ ...unlocked, authSeed: derived.authSeed });
+    wipeState(unlocked);
     checkGeneration(expectedGeneration);
   }
   // A signed-in state being replaced must not keep its secrets alive.
@@ -148,24 +192,29 @@ export async function login(
   store.state = {
     ...unlocked,
     accountId: params.account_id,
-    authSeed: derived.authSeed,
     email,
     session,
     params,
+    remember: remember === true,
+    cacheExpiresAt: Date.now() + DEVICE_CACHE_LIFETIME_MS,
   };
-  await cacheState();
+  if (remember === true) await cacheState();
+  else
+    // An earlier opt-in must not outlive a login that declined it.
+    await deleteDeviceCache(params.account_id).catch(() => {});
   checkGeneration(expectedGeneration);
+  startQueue();
   return sessionView(session);
 }
 export async function register({ email, password }) {
   const expectedGeneration = ++store.generation;
   await initialize();
   const accountId = id(),
-    masterKey = random(32),
-    membership = await C.generateMembershipKey(),
-    encryption = await C.generateMemberEncryptionKeyPair();
-  let cr;
+    masterKey = random(32);
+  let membership, encryption, cr;
   try {
+    membership = await C.generateMembershipKey();
+    encryption = await C.generateMemberEncryptionKeyPair();
     cr = await credentials(accountId, password);
     checkGeneration(expectedGeneration);
     const object = await C.sealVaultObject({
@@ -233,7 +282,16 @@ export async function register({ email, password }) {
     checkGeneration(expectedGeneration);
     return { session, recoveryWords: cr.recovery.words.split(" ") };
   } finally {
-    wipe(cr?.p?.wrapKey, cr?.r?.wrapKey, cr?.p?.authSeed, cr?.r?.authSeed);
+    // Every secret generated here is wiped on success and on failure alike.
+    wipe(
+      masterKey,
+      membership?.seed,
+      encryption?.privateKey,
+      cr?.p?.wrapKey,
+      cr?.r?.wrapKey,
+      cr?.p?.authSeed,
+      cr?.r?.authSeed,
+    );
   }
 }
 export async function logout() {
@@ -243,6 +301,7 @@ export async function logout() {
   const captured = store.state;
   store.state = undefined;
   setSessionCSRF(undefined);
+  stopQueue();
   wipeState(captured);
   await queueCookieMutation(async () => {
     const results = await Promise.allSettled([
@@ -262,8 +321,9 @@ export async function logout() {
       Promise.resolve().then(async () => {
         if (!captured) return;
         const cleanup = await Promise.allSettled([
-          deleteDeviceRecord("key:" + captured.accountId),
-          deleteDeviceRecord("cache:" + captured.accountId),
+          deleteDeviceCache(captured.accountId),
+          // Sealed local records are keyed by the stringified account bytes.
+          deleteByPrefix(`${bytes(captured.accountId)}:`),
         ]);
         const failure = cleanup.find((result) => result.status === "rejected");
         if (failure) throw failure.reason;

@@ -29,6 +29,8 @@ var cleanupSteps = []cleanupStep{
 	{"challenges", "DELETE FROM member.challenges WHERE id IN (SELECT id FROM member.challenges WHERE expires<extract(epoch FROM clock_timestamp())::bigint LIMIT $1 FOR UPDATE SKIP LOCKED)"},
 	{"sessions", "DELETE FROM member.sessions WHERE id_hash IN (SELECT id_hash FROM member.sessions WHERE expires_at<=now() LIMIT $1 FOR UPDATE SKIP LOCKED)"},
 	{"invites", "DELETE FROM member.invites WHERE id_hash IN (SELECT id_hash FROM member.invites WHERE expires_at<=now() LIMIT $1 FOR UPDATE SKIP LOCKED)"},
+	// Cached operation results are only needed for client retries; keep them 30 days.
+	{"operations", "DELETE FROM member.operations o USING (SELECT account_id,request_id FROM member.operations WHERE created_at<(now() AT TIME ZONE 'UTC')::date-30 LIMIT $1 FOR UPDATE SKIP LOCKED) d WHERE o.account_id=d.account_id AND o.request_id=d.request_id"},
 }
 
 // StartCleanup runs a cleanup pass now, then about once a minute and after

@@ -38,8 +38,10 @@ function configuration() {
   ]) {
     const db = new URL(process.env[name] || "");
     assert.ok(["postgres:", "postgresql:"].includes(db.protocol));
-    assert.equal(db.hostname, "127.0.0.1");
-    assert.equal(db.port, "15432");
+    // The database is on an internal network; docs/publication-performance.md
+    // describes the short-lived loopback forwarder that provides this endpoint.
+    assert.equal(db.hostname, "127.0.0.1", "Use the loopback forwarder");
+    assert.equal(db.port, "15432", "Use the forwarder port 15432");
     assert.equal(db.pathname, "/anonce_publication_benchmark");
     assert.equal(db.username, role);
   }

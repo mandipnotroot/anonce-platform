@@ -20,19 +20,25 @@ function answerText(value) {
 }
 function responseCard(item, index, questions) {
   const answers = item.answers || [];
-  const body =
-    item.status === "invalid"
-      ? callout(
-          "danger",
-          "This response could not be decrypted or validated.",
-          'role="status"',
-        )
-      : questions
-          .map((q) => {
-            const answer = answers.find((a) => a.questionId === q.id);
-            return `<div class="question-preview"><strong>${esc(q.text || "Question")}</strong><p class="answer-copy">${answerText(answer?.value)}</p></div>`;
-          })
-          .join("");
+  const notice = {
+    invalid: ["danger", "This response could not be decrypted or validated."],
+    superseded: [
+      "warning",
+      "This response was submitted under a superseded publication of this review and cannot be decrypted.",
+    ],
+    duplicate: [
+      "warning",
+      "Duplicate of an earlier response (same authorization or content). It is not counted.",
+    ],
+  }[item.status];
+  const body = notice
+    ? callout(notice[0], notice[1], 'role="status"')
+    : questions
+        .map((q) => {
+          const answer = answers.find((a) => a.questionId === q.id);
+          return `<div class="question-preview"><strong>${esc(q.text || "Question")}</strong><p class="answer-copy">${answerText(answer?.value)}</p></div>`;
+        })
+        .join("");
   const extra = answers
     .filter((a) => !questions.some((q) => q.id === a.questionId))
     .map(
@@ -50,10 +56,11 @@ export function renderResponseResults(result, error, r) {
       retryButton('id="retry-responses"'),
     );
   const items = Array.isArray(result.items) ? result.items : [],
+    counted = items.filter((item) => item.status !== "duplicate").length,
     questions = r.questions || [];
   if (!items.length)
     return `${emptyCard("No responses yet", r.status === "draft" ? "Publish this review to start collecting responses." : "Accepted responses will appear here.", "", "responses")}${result.next ? LOAD_MORE : ""}`;
-  return `<div class="section-head"><div><h2 class="section-title" id="responses-heading" tabindex="-1">Responses</h2><p class="subtitle">${items.length} ${items.length === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div><div class="toolbar">${actionButton("download", "Export JSON", 'id="export-json"', "secondary small")}${actionButton("download", "Export CSV", 'id="export-csv"', "secondary small")}</div></div><div class="stack">${items.map((item, index) => responseCard(item, index, questions)).join("")}</div>${result.next ? LOAD_MORE : ""}`;
+  return `<div class="section-head"><div><h2 class="section-title" id="responses-heading" tabindex="-1">Responses</h2><p class="subtitle">${counted} ${counted === 1 ? "response" : "responses"} loaded${result.next ? ". More responses are available." : ""}</p></div><div class="toolbar">${actionButton("download", "Export JSON", 'id="export-json"', "secondary small")}${actionButton("download", "Export CSV", 'id="export-csv"', "secondary small")}</div></div><div class="stack">${items.map((item, index) => responseCard(item, index, questions)).join("")}</div>${result.next ? LOAD_MORE : ""}`;
 }
 export function bindResponseExports(id, isCurrent) {
   for (const [fmt, idbtn] of [

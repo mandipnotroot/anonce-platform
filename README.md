@@ -117,6 +117,11 @@ holds answer decryption keys.
   browser yet”; this is browser-local state, not server-tracked participation.
 - Public password-derived keys allow offline guessing; use strong unique
   passwords.
+- Responses are sent immediately after authorization in a separate,
+  credential-free request; observers can correlate the closely timed requests.
+- Unlocking on a device is opt-in and expires after 12 hours.
+- The browser pins the server's identity on first use and blocks the app if it
+  changes.
 - Password or phrase rotation does not revoke old vault snapshots.
 - Further limits, including partial account-enumeration mitigation and
   incomplete unlinkability of issuance and submission records, are listed in
@@ -132,18 +137,20 @@ See [architecture and trust boundaries](docs/architecture.md) for details.
 - Docker Engine with Compose v2 or later, Git, Python 3, curl,
   `ca-certificates`, and `sudo`.
 - Go and browser builds run inside the images; no local toolchain is needed.
-- The database uses PostgreSQL 19.
+- The database uses PostgreSQL 19 (schema version 4; version 3 databases must
+  be recreated, see the [changelog](CHANGELOG.md)).
 
 ## Quickstart: disposable local HTTPS
 
-The setup creates a private `.env` and a server master key with inline scripts,
+The setup creates a private `.env`, database secret files and a server master key with inline scripts,
 adjusts key ownership with `sudo`, maps `anonce.local` in `/etc/hosts`, and
 trusts Caddy's local root certificate. The full commands are in the
 [getting started guide](docs/getting-started.md), also available on the
 [documentation site](https://mandipnotroot.github.io/anonce-platform/getting-started.html).
 In outline:
 
-1. Clone the repository and create `.env` with generated database passwords.
+1. Clone the repository; create `.env` and generated database secret files
+   under `secrets/`.
 2. Create the server master key and give runtime UID 65532 read access.
 3. Map `anonce.local` to `127.0.0.1`.
 4. Run `docker compose config --quiet`, then `docker compose up -d --build`.

@@ -88,6 +88,29 @@ func (s *Server) crypt(label string, b []byte, open bool) ([]byte, error) {
 	n := protocol.Random(a.NonceSize())
 	return a.Seal(n, n, b, aad), nil
 }
+
+// deriveSecret derives n bytes bound to the master key, the deployment and a
+// caller-supplied context. Callers build info with protocol.E, whose prefix
+// keeps it disjoint from the "anonce/server/<label>" infos used by crypt.
+func (s *Server) deriveSecret(info []byte, n int) ([]byte, error) {
+	return hkdf.Key(sha256.New, s.master, s.deployment, string(info), n)
+}
+
+// validateCACertificate fails closed unless der is a well-formed self-signed
+// CA certificate whose public key is the one belonging to the sealed CA key.
+func validateCACertificate(der []byte, key ed25519.PrivateKey) error {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return errors.New("stored CA certificate does not match the CA signing key")
+	}
+	pub, ok := c.PublicKey.(ed25519.PublicKey)
+	want, wantOK := key.Public().(ed25519.PublicKey)
+	if !ok || !wantOK || !bytes.Equal(pub, want) || !c.IsCA || !c.BasicConstraintsValid || c.KeyUsage&x509.KeyUsageCertSign == 0 || c.CheckSignatureFrom(c) != nil {
+		return errors.New("stored CA certificate does not match the CA signing key")
+	}
+	return nil
+}
+
 func (s *Server) initKeys(ctx context.Context) error {
 	tx, e := s.member.Begin(ctx)
 	if e != nil {
@@ -135,10 +158,13 @@ func (s *Server) initKeys(ctx context.Context) error {
 		*v.dst = ed25519.PrivateKey(b)
 	}
 	s.caDER, e = load("ca-certificate", func() ([]byte, error) {
-		t := &x509.Certificate{SerialNumber: new(big.Int).SetBytes(protocol.Random(16)), Subject: pkix.Name{CommonName: "Anonce membership CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+		t := &x509.Certificate{SerialNumber: new(big.Int).SetBytes(protocol.Random(16)), Subject: pkix.Name{CommonName: "Anonce membership CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLen: 0, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 		return x509.CreateCertificate(rand.Reader, t, t, s.ca.Public(), s.ca)
 	})
 	if e != nil {
+		return e
+	}
+	if e = validateCACertificate(s.caDER, s.ca); e != nil {
 		return e
 	}
 	s.receiptID = protocol.Hash(s.receipt.Public().(ed25519.PublicKey))

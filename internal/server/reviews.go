@@ -3,8 +3,6 @@ package server
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"github.com/cloudflare/circl/blindsign/blindrsa"
@@ -13,6 +11,9 @@ import (
 	"net/http"
 	"time"
 )
+
+// submissionPageBytes bounds the ciphertext in one submissions page.
+const submissionPageBytes = 4 << 20
 
 type encryptedContent struct {
 	V          int    `json:"v"`
@@ -53,11 +54,13 @@ func (v *review) view(account string) map[string]any {
 	if v.Envelope != nil {
 		result["content_key_envelope"] = v.Envelope
 	}
+	// The submission window is visible to every member so clients can bound the
+	// delay between issuance and anonymous submission.
+	result["opens_at"] = nullableFormat(v.Opens)
+	result["closes_at"] = nullableFormat(v.Closes)
 	if creator {
 		result["revision"] = format(v.Revision)
 		result["max_responses"] = v.Max
-		result["opens_at"] = nullableFormat(v.Opens)
-		result["closes_at"] = nullableFormat(v.Closes)
 		result["issued_count"] = format(v.Issued)
 		result["accepted_count"] = format(v.Accepted)
 	}
@@ -179,25 +182,69 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		fail(w, bad("invalid_review"))
 		return
 	}
+	// Phase 1: every cheap check (authorization under the organization lock,
+	// replay, quotas) and the single-use challenge, committed before any key is
+	// generated. A failed request therefore never costs a keygen, and a spent
+	// challenge cannot drive a second one.
 	tx, e := s.member.Begin(r.Context())
 	if e != nil {
 		fail(w, e)
 		return
 	}
 	defer tx.Rollback(r.Context())
-	// operation rechecks the creation role under the organization lock before
-	// returning cached results or generating an issuer key.
 	old, e := operation(r, tx, x, p.Request)
 	if e != nil {
 		fail(w, e)
 		return
 	}
 	if old != nil {
-		write(w, 200, old)
+		// The cache holds no client ciphertext; the request payload is identical by hash.
+		replay, e := withEncryptedContent(old, p.Content)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		write(w, 200, replay)
 		return
 	}
-	key, e := rsa.GenerateKey(rand.Reader, 3072)
+	if e = s.reviewQuotas(r, tx, x.Session.Account); e != nil {
+		fail(w, e)
+		return
+	}
+	if e = tx.Commit(r.Context()); e != nil {
+		fail(w, e)
+		return
+	}
+	// Phase 2: generate the key with no row or organization lock held, bounded
+	// by a process-wide semaphore.
+	key, e := newIssuerKey(r)
 	if e != nil {
+		fail(w, e)
+		return
+	}
+	tx, e = s.member.Begin(r.Context())
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	// Re-authorize under the locks (membership may have changed) and recheck a
+	// concurrent retry of the same request; the challenge is already spent.
+	old, e = lookupOperation(r, tx, x, p.Request)
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	if old != nil {
+		replay, e := withEncryptedContent(old, p.Content)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		write(w, 200, replay)
+		return
+	}
+	if e = s.reviewQuotas(r, tx, x.Session.Account); e != nil {
 		fail(w, e)
 		return
 	}
@@ -223,7 +270,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		e = saveObject(r, tx, x.Session.Account, p.Vault)
 	}
 	if e == nil {
-		e = cache(r, tx, x, p.Request, v.view(x.Session.Account))
+		e = cache(r, tx, x, p.Request, withoutContent(v.view(x.Session.Account)))
 	}
 	if e == nil {
 		e = tx.Commit(r.Context())
@@ -233,6 +280,16 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, 201, v.view(x.Session.Account))
+}
+
+// reviewQuotas applies the organization review and per-creator draft limits.
+// It is authoritative only under the organization lock.
+func (s *Server) reviewQuotas(r *http.Request, tx pgx.Tx, account string) error {
+	org := r.PathValue("org")
+	if e := checkQuota(r, tx, "SELECT count(*) FROM member.reviews WHERE org_id=$1", orgReviewLimit, "org_review_limit", org); e != nil {
+		return e
+	}
+	return checkQuota(r, tx, "SELECT count(*) FROM member.reviews WHERE org_id=$1 AND account_id=$2 AND state='draft'", orgDraftLimit, "org_draft_limit", org, account)
 }
 func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
 	var p struct {
@@ -272,7 +329,12 @@ func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if old != nil {
-		write(w, 200, old)
+		replay, e := withEncryptedContent(old, p.Content)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		write(w, 200, replay)
 		return
 	}
 	b, e := json.Marshal(p.Content)
@@ -286,7 +348,7 @@ func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Content, v.Max, v.Opens, v.Closes, v.Revision = p.Content, p.Max, opens, closes, rev+1
 	if e == nil {
-		e = cache(r, tx, x, p.Request, v.view(x.Session.Account))
+		e = cache(r, tx, x, p.Request, withoutContent(v.view(x.Session.Account)))
 	}
 	if e == nil {
 		e = tx.Commit(r.Context())
@@ -296,6 +358,28 @@ func (s *Server) updateReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, 200, v.view(x.Session.Account))
+}
+
+// withoutContent drops client-supplied ciphertext before a view enters the
+// operation cache.
+func withoutContent(view map[string]any) map[string]any {
+	delete(view, "encrypted_content")
+	return view
+}
+
+// withEncryptedContent rebuilds a cached view with content taken from the
+// verified request or the current review row.
+func withEncryptedContent(cached json.RawMessage, content encryptedContent) (json.RawMessage, error) {
+	view := map[string]json.RawMessage{}
+	if e := json.Unmarshal(cached, &view); e != nil {
+		return nil, e
+	}
+	b, e := json.Marshal(content)
+	if e != nil {
+		return nil, e
+	}
+	view["encrypted_content"] = b
+	return json.Marshal(view)
 }
 
 type revisionRequest struct {
@@ -437,7 +521,13 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if old != nil {
-		write(w, 200, old)
+		// The cache holds neither the content nor the key envelope; both come from current rows.
+		replay, e := s.publishReplay(r, tx, old, v)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		write(w, 200, replay)
 		return
 	}
 	v, e = scanReview(tx.QueryRow(r.Context(), "SELECT "+reviewColumns+" FROM member.reviews r WHERE r.id=$1 FOR UPDATE OF r", v.ID))
@@ -486,7 +576,9 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 		_, e = tx.Exec(r.Context(), "DELETE FROM member.review_publications WHERE review_id=$1", v.ID)
 	}
 	if e == nil {
-		e = cache(r, tx, x, p.Request, v.view(x.Session.Account))
+		cached := withoutContent(v.view(x.Session.Account))
+		delete(cached, "content_key_envelope")
+		e = cache(r, tx, x, p.Request, cached)
 	}
 	if e == nil {
 		e = tx.Commit(r.Context())
@@ -496,6 +588,31 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, 200, v.view(x.Session.Account))
+}
+
+// publishReplay rebuilds a cached publish result with the review's content and
+// the creator's content-key envelope read from their rows.
+func (s *Server) publishReplay(r *http.Request, tx pgx.Tx, cached json.RawMessage, v *review) (json.RawMessage, error) {
+	view := map[string]json.RawMessage{}
+	if e := json.Unmarshal(cached, &view); e != nil {
+		return nil, e
+	}
+	var e error
+	if view["encrypted_content"], e = json.Marshal(v.Content); e != nil {
+		return nil, e
+	}
+	envelope := any(nil)
+	var key, enc, ciphertext []byte
+	e = tx.QueryRow(r.Context(), "SELECT encryption_key_id,enc,ciphertext FROM member.review_content_keys WHERE review_id=$1 AND membership_id=$2", v.ID, v.Membership).Scan(&key, &enc, &ciphertext)
+	if e == nil {
+		envelope = &contentKeyEnvelope{1, v.Membership, protocol.B64(key), protocol.B64(enc), protocol.B64(ciphertext)}
+	} else if e != pgx.ErrNoRows {
+		return nil, e
+	}
+	if view["content_key_envelope"], e = json.Marshal(envelope); e != nil {
+		return nil, e
+	}
+	return json.Marshal(view)
 }
 func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	var p struct {
@@ -544,7 +661,13 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	var state string
 	var epoch int64
-	if e = tx.QueryRow(r.Context(), "SELECT epoch FROM member.accounts WHERE id=$1 FOR UPDATE", x.Account).Scan(&epoch); e != nil {
+	// Issuance must not lock or write identity rows (member.accounts,
+	// member.memberships): their transaction IDs would be adjacent to the
+	// anonymous submission's. Consistency comes from the organization lock
+	// (held by every membership mutation), the review row lock and the
+	// single-use challenge row (credential changes delete the account's
+	// challenges, which orders them against this transaction).
+	if e = tx.QueryRow(r.Context(), "SELECT epoch FROM member.accounts WHERE id=$1", x.Account).Scan(&epoch); e != nil {
 		fail(w, e)
 		return
 	}
@@ -563,7 +686,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var active, cert string
-	if e = tx.QueryRow(r.Context(), "SELECT state,COALESCE(certificate,'') FROM member.memberships WHERE id=$1 FOR SHARE", member).Scan(&active, &cert); e != nil || active != "approved" || !s.validCertificate(cert, x.Session.Membership, v.Org, member) {
+	if e = tx.QueryRow(r.Context(), "SELECT state,COALESCE(certificate,'') FROM member.memberships WHERE id=$1", member).Scan(&active, &cert); e != nil || active != "approved" || !s.validCertificate(cert, x.Session.Membership, v.Org, member) {
 		fail(w, problem{403, "invalid_membership"})
 		return
 	}
@@ -582,12 +705,12 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if e = consumeChallenge(r, tx, x); e != nil {
+	if e = consumeIssuanceChallenge(r, tx, x); e != nil {
 		fail(w, e)
 		return
 	}
 	now := time.Now().Unix()
-	if state != "published" || (opens != nil && now < *opens) || (closes != nil && now >= *closes) {
+	if state != "published" || len(v.Private) == 0 || (opens != nil && now < *opens) || (closes != nil && now >= *closes) {
 		fail(w, problem{410, "closed"})
 		return
 	}
@@ -617,7 +740,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	}
 	if e = saveObject(r, tx, x.Session.Account, p.Pending); e == nil {
 		if pending, e = json.Marshal(p.Pending.Object); e == nil {
-			_, e = tx.Exec(r.Context(), "INSERT INTO member.issuances VALUES($1,$2,$3,$4,$5,$6,$7)", v.ID, member, p.Request, protocol.Hash(x.Payload), signature, pending, count+1)
+			_, e = tx.Exec(r.Context(), "INSERT INTO member.issuances(review_id,membership_id,request_id,request_hash,blind_signature,pending_object,slot) VALUES($1,$2,$3,$4,$5,$6,$7)", v.ID, member, p.Request, protocol.Hash(x.Payload), signature, pending, count+1)
 		}
 	}
 	if e == nil {
@@ -687,7 +810,7 @@ func (s *Server) submissions(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	rows, e := s.member.Query(r.Context(), "SELECT enc,ciphertext,receipt FROM anon.submissions WHERE review_id=$1 AND receipt->>'receipt_id'>$2 ORDER BY receipt->>'receipt_id' LIMIT 51", v.ID, r.URL.Query().Get("after"))
+	rows, e := s.member.Query(r.Context(), "SELECT enc,ciphertext,prepared_message,signature,receipt FROM anon.submissions WHERE review_id=$1 AND receipt->>'receipt_id'>$2 ORDER BY receipt->>'receipt_id' LIMIT 51", v.ID, r.URL.Query().Get("after"))
 	if e != nil {
 		fail(w, e)
 		return
@@ -695,18 +818,22 @@ func (s *Server) submissions(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []map[string]any{}
 	var next any
+	var bytes int
 	for rows.Next() {
-		var enc, ct []byte
+		var enc, ct, prepared, signature []byte
 		var receipt map[string]any
-		if e = rows.Scan(&enc, &ct, &receipt); e != nil {
+		if e = rows.Scan(&enc, &ct, &prepared, &signature, &receipt); e != nil {
 			fail(w, e)
 			return
 		}
-		if len(items) == 50 {
-			next = items[49]["id"]
+		// A page holds at most 50 items and stops once it carries 4 MiB of
+		// ciphertext (always at least one item); more rows then exist.
+		if len(items) == 50 || len(items) > 0 && bytes >= submissionPageBytes {
+			next = items[len(items)-1]["id"]
 			break
 		}
-		items = append(items, map[string]any{"id": receipt["receipt_id"], "enc": protocol.B64(enc), "ciphertext": protocol.B64(ct), "receipt": receipt})
+		bytes += len(ct)
+		items = append(items, map[string]any{"id": receipt["receipt_id"], "enc": protocol.B64(enc), "ciphertext": protocol.B64(ct), "prepared_message": protocol.B64(prepared), "signature": protocol.B64(signature), "receipt": receipt})
 	}
 	if e = rows.Err(); e != nil {
 		fail(w, e)

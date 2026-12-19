@@ -13,6 +13,7 @@ export {
 export {
   DEFAULT_LIMITS,
   MAX_TITLE_BYTES,
+  RESPONSE_PADDING_CLASSES,
   getLimits,
   initCrypto,
   getReceiptTrust,
@@ -55,10 +56,12 @@ export {
   openDraftContent,
   openDescriptorContent,
   verifyDescriptor,
+  validateIssuerKey,
 } from "./descriptor.js";
 export {
   prepareAuthorization,
   finalizeAuthorization,
+  verifyAuthorization,
 } from "./authorization.js";
 export {
   encryptResponse,

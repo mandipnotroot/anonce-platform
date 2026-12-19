@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -16,6 +17,51 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 )
+
+func TestIntegrationScrubOutlivesBatchBudget(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("closed", nil)
+	f.anonReview(id, "published", 3)
+	name := "scrub_budget_" + strings.ToLower(protocol.ID()[:12])
+	name = strings.NewReplacer("-", "x").Replace(name)
+	// A deliberately slow rewrite exceeds the injected batch deadline. Assert
+	// the transaction-local limits too, without sleeping for the real 15 s limit.
+	f.exec("CREATE FUNCTION member." + name + `() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF NEW.id='` + id + `' THEN
+  IF current_setting('statement_timeout')<>'30min' OR current_setting('lock_timeout')<>'5s' THEN
+   RAISE EXCEPTION 'unexpected scrub limits';
+  END IF;
+  PERFORM pg_sleep(0.2);
+ END IF;
+ RETURN NEW;
+ END $$`)
+	defer f.exec("DROP FUNCTION member." + name + "() CASCADE")
+	f.exec("CREATE TRIGGER " + name + " BEFORE UPDATE ON anon.reviews FOR EACH ROW EXECUTE FUNCTION member." + name + "()")
+	start := time.Now()
+	f.s.purgeClosedReviewsWithBudget(t.Context(), 100*time.Millisecond)
+	if time.Since(start) < 200*time.Millisecond {
+		t.Fatal("fixture did not exceed the batch budget")
+	}
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND purged AND issuer_private IS NULL", id) != 1 {
+		t.Fatal("scrub did not commit beyond the batch deadline")
+	}
+	if len(distinct(f.xmins(id))) != 1 {
+		t.Fatal("scrub was not atomic")
+	}
+
+	// Caller cancellation still bounds the independent scrub and rolls back
+	// all its work; it does not mark the review purged.
+	f.exec("UPDATE member.reviews SET purged=false WHERE id=$1", id)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if e := f.s.scrubReview(ctx, id); e == nil {
+		t.Fatal("scrub ignored caller cancellation")
+	}
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND purged", id) != 0 {
+		t.Fatal("cancelled scrub committed")
+	}
+}
 
 type purgeFixture struct {
 	t      *testing.T
@@ -474,6 +520,325 @@ func TestIntegrationPurgeRacesIssuanceAndClose(t *testing.T) {
 	for id, account := range issued {
 		if f.vaultExists(account, id) {
 			t.Fatal("pending object remains")
+		}
+	}
+}
+
+// anonReview inserts the anonymous mirror of a review with n submissions, each
+// committed in its own transaction so every row has a distinct xmin.
+func (f *purgeFixture) anonReview(id, state string, n int) {
+	f.t.Helper()
+	f.exec("INSERT INTO anon.reviews(id,issuer_key_id,issuer_public,descriptor,descriptor_hash,descriptor_signature,state) VALUES($1,'issuer','\\x00','\\x00','\\x00','\\x00',$2)", id, state)
+	for range n {
+		f.submission(id)
+	}
+}
+
+func (f *purgeFixture) submission(review string) {
+	f.t.Helper()
+	f.exec("INSERT INTO anon.submissions(review_id,issuer_key_id,token_hash,submission_hash,prepared_message,signature,enc,ciphertext,receipt) VALUES($1,'issuer',$2,'\\x00','\\x00','\\x00',$3,$4,'{}')", review, protocol.Random(32), make([]byte, 32), make([]byte, 16))
+}
+
+func (f *purgeFixture) xmins(review string) (out []int64) {
+	f.t.Helper()
+	rows, e := f.s.member.Query(f.t.Context(), "SELECT xmin::text::bigint FROM anon.submissions WHERE review_id=$1", review)
+	if e != nil {
+		f.t.Fatal(e)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x int64
+		if e = rows.Scan(&x); e != nil {
+			f.t.Fatal(e)
+		}
+		out = append(out, x)
+	}
+	if rows.Err() != nil {
+		f.t.Fatal(rows.Err())
+	}
+	return out
+}
+
+func distinct(xs []int64) map[int64]bool {
+	m := map[int64]bool{}
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
+}
+
+func TestIntegrationPurgeScrubsSubmissionsAndIssuerKey(t *testing.T) {
+	f := newPurgeFixture(t)
+	closed, open, other := f.review("closed", nil), f.review("published", nil), f.review("closed", nil)
+	f.anonReview(closed, "published", 6)
+	f.anonReview(open, "published", 3)
+	f.anonReview(other, "closed", 3)
+	f.issuances(closed, 2)
+	before := f.xmins(closed)
+	if len(distinct(before)) != 6 {
+		t.Fatalf("fixture rows share xmin: %v", before)
+	}
+	otherBefore := distinct(f.xmins(other))
+	openBefore := f.xmins(open)
+
+	f.purge()
+	after := distinct(f.xmins(closed))
+	if len(after) != 1 {
+		t.Fatalf("scrubbed rows do not share one xmin: %v", after)
+	}
+	for x := range after {
+		if distinct(before)[x] {
+			t.Fatal("scrub reused a pre-purge xmin")
+		}
+	}
+	if f.count("SELECT count(*) FROM anon.submissions WHERE review_id=$1", closed) != 6 {
+		t.Fatal("scrub changed the submission count")
+	}
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND purged AND issuer_private IS NULL", closed) != 1 {
+		t.Fatal("review not marked purged with the issuer key cleared")
+	}
+	if f.count("SELECT count(*) FROM anon.reviews WHERE id=$1 AND state='closed'", closed) != 1 {
+		t.Fatal("anonymous review not closed by scrub")
+	}
+	// Another closed review without issuances is scrubbed too; open reviews are untouched.
+	if len(distinct(f.xmins(other))) != 1 || slicesEqualSets(distinct(f.xmins(other)), otherBefore) {
+		t.Fatal("closed review without issuances was not scrubbed")
+	}
+	if got := f.xmins(open); !slicesEqualSets(distinct(got), distinct(openBefore)) {
+		t.Fatal("open review submissions were rewritten")
+	}
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND (purged OR issuer_private IS NULL)", open) != 0 {
+		t.Fatal("open review scrubbed")
+	}
+	if vacuumPending.Load() {
+		t.Fatal("vacuum still pending after a successful pass")
+	}
+
+	// Repeated passes are idempotent.
+	f.purge()
+	f.purge()
+	if again := distinct(f.xmins(closed)); len(again) != 1 || !slicesEqualSets(again, after) {
+		t.Fatalf("repeat pass rewrote scrubbed rows: %v", again)
+	}
+}
+
+func slicesEqualSets(a, b map[int64]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestIntegrationPurgeScrubWaitsForIssuanceDeletion(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("closed", nil)
+	f.anonReview(id, "published", 3)
+	// An issuance whose pending object is held by another transaction cannot be
+	// deleted this pass, so the review must not be scrubbed yet.
+	pending := f.issuances(id, 1)
+	tx, e := f.s.member.Begin(t.Context())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback(context.Background())
+	if _, e = tx.Exec(t.Context(), "SELECT 1 FROM member.vault_objects WHERE account_id=$1 AND id=$2 FOR UPDATE", f.u.id, pending[0].ID); e != nil {
+		t.Fatal(e)
+	}
+	f.purge()
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND NOT purged AND issuer_private IS NOT NULL", id) != 1 {
+		t.Fatal("scrubbed while an issuance remained")
+	}
+	if e = tx.Rollback(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	f.purge()
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND purged AND issuer_private IS NULL", id) != 1 || f.issuanceCount(id) != 0 {
+		t.Fatal("retry did not purge and scrub")
+	}
+}
+
+func TestIntegrationPurgeScrubRacesAcceptSubmission(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("closed", nil)
+	f.anonReview(id, "published", 2)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	accepted, closedErrs := 0, 0
+	start := make(chan struct{})
+	for range 24 {
+		wg.Go(func() {
+			<-start
+			e := f.accept(context.Background(), id, 384)
+			mu.Lock()
+			defer mu.Unlock()
+			var pe *pgconn.PgError
+			switch {
+			case e == nil:
+				accepted++
+			case errors.As(e, &pe) && pe.Code == "55000":
+				closedErrs++
+			default:
+				t.Errorf("unexpected accept error: %v", e)
+			}
+		})
+	}
+	close(start)
+	f.purge()
+	wg.Wait()
+	// Whatever won the race, no submission may escape the rewrite.
+	f.purge()
+	if x := distinct(f.xmins(id)); len(x) != 1 {
+		t.Fatalf("rows with differing xmin after scrub (accepted=%d closed=%d): %v", accepted, closedErrs, x)
+	}
+	e := f.accept(t.Context(), id, 384)
+	var pe *pgconn.PgError
+	if !errors.As(e, &pe) || pe.Code != "55000" {
+		t.Fatalf("late submission after scrub: %v", e)
+	}
+}
+
+func TestIntegrationAnonymousRoleCannotReadSubmissionPayload(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("published", nil)
+	f.anonReview(id, "published", 1)
+	for _, sql := range []string{
+		"SELECT ciphertext FROM anon.submissions",
+		"SELECT enc FROM anon.submissions",
+		"SELECT prepared_message FROM anon.submissions",
+		"SELECT signature FROM anon.submissions",
+		"SELECT submission_hash FROM anon.submissions",
+		"SELECT * FROM anon.submissions",
+		"SELECT accepted_count FROM anon.reviews",
+		"SELECT opens_at FROM anon.reviews",
+	} {
+		_, e := f.s.anonymous.Exec(t.Context(), sql)
+		var pe *pgconn.PgError
+		if !errors.As(e, &pe) || pe.Code != "42501" {
+			t.Fatalf("%s: expected permission denied, got %v", sql, e)
+		}
+	}
+	var n int
+	if e := f.s.anonymous.QueryRow(t.Context(), "SELECT count(*) FROM anon.submissions WHERE review_id=$1 AND receipt IS NOT NULL", id).Scan(&n); e != nil || n != 1 {
+		t.Fatalf("receipt lookup: %d %v", n, e)
+	}
+}
+
+func TestIntegrationAcceptSubmissionRejectsInvalidWithStableCode(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("published", nil)
+	f.anonReview(id, "published", 0)
+	e := f.accept(t.Context(), id, 1)
+	var pe *pgconn.PgError
+	if !errors.As(e, &pe) || pe.Code != "22023" {
+		t.Fatalf("invalid submission code: %v", e)
+	}
+}
+
+// accept calls anon.accept_submission as the anonymous role with a signature of the given size.
+func (f *purgeFixture) accept(ctx context.Context, review string, signature int) error {
+	_, e := f.s.anonymous.Exec(ctx, "SELECT anon.accept_submission($1,'issuer',$2,$3,$4,$5,$6,$7,'{}'::jsonb)", review, protocol.Random(32), protocol.Random(32), []byte{0}, make([]byte, signature), make([]byte, 32), make([]byte, 16))
+	return e
+}
+
+// An issuance without a membership cannot arise through the triggers, but if one
+// exists the purge deletes it directly instead of stalling on it.
+func TestIntegrationPurgeDeletesIssuanceWithoutMembership(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("closed", nil)
+	f.exec("ALTER TABLE member.issuances DISABLE TRIGGER issuances_membership")
+	defer f.exec("ALTER TABLE member.issuances ENABLE TRIGGER issuances_membership")
+	f.exec("INSERT INTO member.issuances VALUES($1,$2,$3,'\\x01','\\x02','{}',1)", id, "orphan-"+protocol.ID(), protocol.ID())
+	f.purge()
+	if f.issuanceCount(id) != 0 {
+		t.Fatal("orphan issuance survived the purge")
+	}
+	if f.count("SELECT count(*) FROM member.reviews WHERE id=$1 AND purged", id) != 1 {
+		t.Fatal("review not scrubbed after orphan removal")
+	}
+}
+
+func TestIntegrationPurgeScrubDetachesStorageOrderFromArrival(t *testing.T) {
+	f := newPurgeFixture(t)
+	id := f.review("closed", nil)
+	f.exec("INSERT INTO anon.reviews(id,issuer_key_id,issuer_public,descriptor,descriptor_hash,descriptor_signature,state) VALUES($1,'issuer','\\x00','\\x00','\\x00','\\x00','published')", id)
+	// Arrival order is the reverse of token_hash order. Ciphertext is incompressible
+	// and large, so it is stored out of line.
+	const n = 12
+	for i := range n {
+		token := make([]byte, 32)
+		token[0] = byte(n - i)
+		f.exec("INSERT INTO anon.submissions(review_id,issuer_key_id,token_hash,submission_hash,prepared_message,signature,enc,ciphertext,receipt) VALUES($1,'issuer',$2,'\\x00','\\x00','\\x00',$3,$4,'{}')", id, token, make([]byte, 32), protocol.Random(4096))
+	}
+	type row struct {
+		token, chunk int64
+		ctid         string
+		xmin         int64
+	}
+	read := func() (rows []row) {
+		t.Helper()
+		r, e := f.s.member.Query(t.Context(), "SELECT get_byte(token_hash,0),pg_column_toast_chunk_id(ciphertext)::oid::bigint,ctid::text,xmin::text::bigint FROM anon.submissions WHERE review_id=$1 ORDER BY get_byte(token_hash,0)", id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer r.Close()
+		for r.Next() {
+			var x row
+			if e = r.Scan(&x.token, &x.chunk, &x.ctid, &x.xmin); e != nil {
+				t.Fatal(e)
+			}
+			rows = append(rows, x)
+		}
+		if r.Err() != nil {
+			t.Fatal(r.Err())
+		}
+		return rows
+	}
+	// ordered by token, so arrival order is descending in token.
+	before := read()
+	if len(before) != n {
+		t.Fatalf("fixture rows: %d", len(before))
+	}
+	for i := 1; i < n; i++ {
+		if before[i].chunk >= before[i-1].chunk {
+			t.Fatalf("fixture toast ids do not follow arrival order: %+v", before)
+		}
+	}
+	f.purge()
+	after := read()
+	if len(after) != n {
+		t.Fatalf("scrub changed row count: %d", len(after))
+	}
+	oldIDs := map[int64]bool{}
+	for _, r := range before {
+		oldIDs[r.chunk] = true
+	}
+	ctidOrdered := func(a, b string) bool {
+		var pa, ia, pb, ib int
+		if _, e := fmt.Sscanf(a, "(%d,%d)", &pa, &ia); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := fmt.Sscanf(b, "(%d,%d)", &pb, &ib); e != nil {
+			t.Fatal(e)
+		}
+		return pa < pb || (pa == pb && ia < ib)
+	}
+	for i, r := range after {
+		if r.chunk == 0 || oldIDs[r.chunk] {
+			t.Fatalf("row %d kept its toast value: %+v", i, r)
+		}
+		if i > 0 && r.chunk <= after[i-1].chunk {
+			t.Fatalf("toast ids still follow arrival (descending token) order: %+v", after)
+		}
+		if i > 0 && !ctidOrdered(after[i-1].ctid, r.ctid) {
+			t.Fatalf("physical order still follows arrival order: %+v", after)
+		}
+		if r.xmin != after[0].xmin {
+			t.Fatalf("scrubbed rows differ in xmin: %+v", after)
 		}
 	}
 }

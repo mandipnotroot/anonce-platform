@@ -136,6 +136,13 @@ textarea:disabled {
 .check input {
   margin-top: 0.15em;
 }
+.remember-check input {
+  min-height: var(--icon-size);
+  margin-top: 0.15em;
+}
+.remember-field .help {
+  margin-left: calc(var(--icon-size) + var(--space-2));
+}
 .answer-option {
   min-height: var(--target-size);
   padding: var(--space-2) var(--space-4);
@@ -174,6 +181,17 @@ textarea:disabled {
   flex: 1;
 }
 
+.fingerprint {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--soft);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: var(--text-small);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
   .form-actions {
     align-items: stretch;

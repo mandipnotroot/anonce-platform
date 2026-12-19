@@ -89,6 +89,18 @@ export const putDeviceRecord = (key, value, beforePersist) =>
   );
 export const deleteDeviceRecord = (key) =>
   transact("readwrite", (store) => store.delete("device:" + key));
+// Removes every record whose key starts with `prefix`. Device records
+// ("device:" keys) are never matched unless the prefix asks for them.
+export const deleteByPrefix = (prefix) => {
+  if (typeof prefix !== "string" || !prefix)
+    throw new TypeError("A non-empty key prefix is required.");
+  return transact("readwrite", async (store) => {
+    for (const key of await store.getAllKeys())
+      if (typeof key === "string" && key.startsWith(prefix))
+        await store.delete(key);
+  });
+};
+export const clearDeviceRecords = () => deleteByPrefix("device:");
 export function putEncrypted(key, object, beforePersist) {
   if (
     !object ||

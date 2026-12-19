@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "deployment_id_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "account_id_hex": "404142434445464748494a4b4c4d4e4f",
+  "password_kdf": {
+    "v": 19,
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "memory_kib": 65536,
+    "iterations": 3,
+    "parallelism": 1,
+    "length": 32
+  },
+  "normalization": "NFC before UTF-8",
+  "passwords": [
+    {
+      "name": "ascii",
+      "password_utf8_hex": "636f727265637420686f7273652062617474657279",
+      "auth_seed_hex": "2cb340d2b77f767335863dee44506873489a2e8193ae9d2c9f60163fde90a697",
+      "wrap_key_hex": "5b56b8af736f0b690d54d5606fd6bdc76844e68eb2e863f2b4f4d458e519325d",
+      "auth_public_key_hex": "f90bf8668225f06b156ce19cfac7f88764fad5c58d8a815f803e5d443e3cf4db"
+    },
+    {
+      "name": "composed (NFC)",
+      "password_utf8_hex": "636166c3a9207061c39f776f726420c385",
+      "auth_seed_hex": "303e0c04b8a7ba4b01f072f9ebce205ace3b72fc9c5bfca009fdc62837c2ecb0",
+      "wrap_key_hex": "c884884c82a7c22581170b26bbf507522a65ece5a781b3a8b7be84e18127812d",
+      "auth_public_key_hex": "c782ed5859c913063c864355331c45d5acf0f2858b951289dea39fde2910317c"
+    },
+    {
+      "name": "decomposed (NFD) of the composed case",
+      "password_utf8_hex": "63616665cc81207061c39f776f72642041cc8a",
+      "auth_seed_hex": "303e0c04b8a7ba4b01f072f9ebce205ace3b72fc9c5bfca009fdc62837c2ecb0",
+      "wrap_key_hex": "c884884c82a7c22581170b26bbf507522a65ece5a781b3a8b7be84e18127812d",
+      "auth_public_key_hex": "c782ed5859c913063c864355331c45d5acf0f2858b951289dea39fde2910317c"
+    }
+  ],
+  "recovery": {
+    "entropy_hex": "000102030405060708090a0b0c0d0e0f",
+    "words": "abandon amount liar amount expire adjust cage candy arch gather drum buyer",
+    "recovery_salt_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "auth_seed_hex": "243ef809c982d2cd6edf748850ea47e02d00ed348d26e7f26a4b19f8a6230a19",
+    "wrap_key_hex": "e1325894fb479c4da3ca369af51ddadbd14f465ae3db7ffd3f465432deadf80c",
+    "auth_public_key_hex": "a177a6c1e671781866589941bcc102eaefed27e177af424fe44c52cad9e2aa24"
+  }
+}

@@ -86,7 +86,23 @@
      --env-file /absolute/benchmark.env up -d --build --wait
    ```
 
-5. Export the matching host-side fixture configuration, then run:
+5. The benchmark database has no published port. Start a short-lived forwarder
+   that exposes it on the host loopback interface only. It also joins the project's
+   internal `database` network and publishes `127.0.0.1:15432`:
+
+   ```sh
+   docker run -d --rm --name anonce-bench-forwarder \
+     -p 127.0.0.1:15432:5432 \
+     alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
+     sh -c 'apk add --no-cache socat >/dev/null && exec socat TCP-LISTEN:5432,fork,reuseaddr TCP:db:5432'
+   docker network connect anonce-publication-perf_database anonce-bench-forwarder
+   ```
+
+   The forwarder installs `socat` from the Alpine package index when it starts,
+   so it needs ordinary outbound access on the default bridge. Wait a few
+   seconds before the first connection. Stop it when the run ends (see below).
+
+6. Export the matching host-side fixture configuration, then run:
 
    ```sh
    export ANONCE_E2E_ORIGIN=https://localhost:18443
@@ -94,7 +110,7 @@
    export ANONCE_BENCHMARK_KEY_FILE=/absolute/disposable-server-key
    # Set ANONCE_BENCHMARK_DATABASE_URL and
    # ANONCE_BENCHMARK_ANON_DATABASE_URL using the matching role passwords,
-   # 127.0.0.1:15432, and database anonce_publication_benchmark.
+   # 127.0.0.1:15432 (the forwarder), and database anonce_publication_benchmark.
    node scripts/publication-live-benchmark.mjs --run
    ```
 
@@ -111,13 +127,13 @@
    only when running that test directly, together with the other
    `ANONCE_BENCHMARK_*` settings it reads.
 
-- The standalone configuration exposes only loopback HTTPS port 18443 and
-  PostgreSQL port 15432. Run it standalone; do not merge it with `compose.yaml`
-  or deployment-specific overrides.
-- Unlike the deployment's internal-only database network, the benchmark uses a
-  project-owned ordinary bridge so the host-side fixture can connect to the
-  explicitly loopback-published PostgreSQL port. Do not copy this fixture
-  connectivity configuration into a production deployment.
+- The standalone configuration publishes only loopback HTTPS port 18443.
+  PostgreSQL is on an internal network, like the deployment's, with no published
+  port; the host-side fixture reaches it only through the loopback forwarder
+  above. Run the project standalone; do not merge it with `compose.yaml` or
+  deployment-specific overrides.
+- The harness accepts only `127.0.0.1:15432` for the database URLs. Remove the
+  forwarder when finished; do not bind it to a non-loopback address.
 - PostgreSQL is limited to 1 CPU/1 GiB, the app to 1 CPU/512 MiB, and Caddy to
   0.5 CPU/256 MiB. The browser runs on the host and has no equivalent CPU limit.
 - Set `ANONCE_BENCHMARK_UID` and `ANONCE_BENCHMARK_GID` to the host fixture
@@ -129,9 +145,11 @@
   implementation to load the disposable CA; no key-export API is added.
 - Keep raw execution logs and machine/resource metadata as review or CI
   artifacts, not checked-in execution diaries.
-- When finished, remove only this disposable project's containers and volumes:
+- When finished, remove the forwarder and then only this disposable project's
+  containers and volumes:
 
   ```sh
+  docker rm -f anonce-bench-forwarder
   docker compose -p anonce-publication-perf \
     -f scripts/compose.publication-benchmark.yaml \
     --env-file /absolute/benchmark.env down --volumes

@@ -76,3 +76,40 @@ export async function finalizeAuthorization({
     return { preparedMessage: bytes.slice(), signature };
   });
 }
+
+// Verifies an issued authorization token against a trusted descriptor: the
+// prepared message must be 32 bytes of RFC 9474 message prefix followed by the
+// authorization-v1 framing bound to this deployment, review, descriptor hash and
+// issuer key ID (serial is the final 32 bytes), and the signature must verify
+// under the descriptor's issuer key. Returns nothing; throws on any failure.
+export async function verifyAuthorization({
+  descriptor,
+  descriptorBytes,
+  preparedMessage,
+  signature,
+}) {
+  return guard(async () => {
+    const state = trustedDescriptor(descriptor, descriptorBytes);
+    requireBytes(preparedMessage);
+    requireBytes(signature, 384);
+    const prefix = encodeContext("authorization", [
+      deployment(),
+      decode(descriptor.review_id, 16),
+      sha256(state.bytes),
+      decode(descriptor.issuer_key_id, 32),
+      new Uint8Array(32),
+    ]);
+    check(
+      preparedMessage.length === 32 + prefix.length &&
+        equal(
+          preparedMessage.subarray(32, preparedMessage.length - 32),
+          prefix.subarray(0, prefix.length - 32),
+        ),
+      "INVALID_AUTHORIZATION_CONTEXT",
+    );
+    check(
+      await blindSuite.verify(state.key, signature, preparedMessage),
+      "INVALID_AUTHORIZATION_SIGNATURE",
+    );
+  });
+}

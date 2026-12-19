@@ -41,6 +41,17 @@ try {
     await s.deleteDeviceRecord("key");
     await s.deleteEncrypted("test");
     check((await s.allEncrypted()).length === 0);
+    // Prefix deletion removes one account's sealed records, not another's or device records.
+    await s.putEncrypted("1,2:a", record);
+    await s.putEncrypted("1,2:b", record);
+    await s.putEncrypted("3,4:a", record);
+    await s.putDeviceRecord("cache:x", record);
+    await s.deleteByPrefix("1,2:");
+    check((await s.allEncrypted()).length === 2);
+    await s.clearDeviceRecords();
+    check(!(await s.getDeviceRecord("cache:x")));
+    check(!!(await s.getEncrypted("3,4:a")));
+    await s.deleteEncrypted("3,4:a");
     // A non-cloneable device value exercises synchronous request failure handling.
     try {
       await s.putDeviceRecord("bad", () => {});

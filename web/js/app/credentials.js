@@ -96,7 +96,11 @@ export async function credentialChange({
   }
   checkGeneration(expectedGeneration, s);
   const session = await loginAfterCredentialChange(
-    { email: s.email, password: newPassword || currentPassword },
+    {
+      email: s.email,
+      password: newPassword || currentPassword,
+      remember: s.remember === true,
+    },
     expectedGeneration,
   );
   if (!session)
@@ -169,7 +173,6 @@ async function recoverWithPhrase({ email, words, newPassword }) {
         session,
         email,
         params,
-        authSeed: old.authSeed,
       };
     } finally {
       wipe(old.wrapKey);

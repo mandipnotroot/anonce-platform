@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,12 @@ import (
 const (
 	cookieName      = "__Secure-anonce_session"
 	sessionLifetime = 12 * time.Hour
+)
+
+// Per-account vault quota; issuance pending objects count toward it. Variables so tests can lower them.
+var (
+	maxVaultObjects int64 = 2000
+	maxVaultBytes   int64 = 256 << 20
 )
 
 func ioBody(b []byte) io.ReadCloser { return io.NopCloser(bytes.NewReader(b)) }
@@ -62,6 +69,9 @@ func (s *Server) lookupSession(r *http.Request) (*session, error) {
 	}
 	return a, nil
 }
+func csrfMatches(r *http.Request, token string) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(token)) == 1
+}
 func sessionView(a *session) map[string]any {
 	return map[string]any{"account_id": a.Account, "scope": a.Scope, "credential_epoch": strconv.FormatInt(a.Epoch, 10), "csrf_token": a.CSRF, "email": a.Email}
 }
@@ -105,7 +115,7 @@ func (s *Server) verify(r *http.Request, action string, v any, pre bool) (*verif
 		if e != nil {
 			return nil, e
 		}
-		if r.Header.Get("X-CSRF-Token") != x.Session.CSRF {
+		if !csrfMatches(r, x.Session.CSRF) {
 			return nil, problem{403, "csrf_required"}
 		}
 		if x.Session.Scope == "recovery" && action != "vault-write" && action != "credential-reset" {
@@ -213,15 +223,36 @@ func saveObject(r *http.Request, tx pgx.Tx, account string, v vaultWrite) error 
 	if e != nil {
 		return e
 	}
-	if n == 0 {
-		_, e = tx.Exec(r.Context(), "INSERT INTO member.vault_objects VALUES($1,$2,1,$3)", account, v.Object.ID, b)
+	// An advisory lock keeps the quotas exact under concurrent writes without
+	// locking identity rows (issuance also stores pending objects through here).
+	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended('anonce/vault/'||$1,0))", account); e != nil {
 		return e
 	}
-	tag, e := tx.Exec(r.Context(), "UPDATE member.vault_objects SET revision=revision+1,object=$1 WHERE account_id=$2 AND id=$3 AND revision=$4", b, account, v.Object.ID, n)
-	if e == nil && tag.RowsAffected() != 1 {
-		return problem{409, "revision_conflict"}
+	var count, total, previous int64
+	if e = tx.QueryRow(r.Context(), "SELECT count(*),COALESCE(sum(object_bytes),0),COALESCE(sum(object_bytes) FILTER (WHERE id=$2),0) FROM member.vault_objects WHERE account_id=$1", account, v.Object.ID).Scan(&count, &total, &previous); e != nil {
+		return e
 	}
-	return e
+	var size int64
+	if n == 0 {
+		if count >= maxVaultObjects {
+			return problem{409, "account_storage_limit"}
+		}
+		e = tx.QueryRow(r.Context(), "INSERT INTO member.vault_objects(account_id,id,revision,object) VALUES($1,$2,1,$3) RETURNING object_bytes", account, v.Object.ID, b).Scan(&size)
+	} else {
+		e = tx.QueryRow(r.Context(), "UPDATE member.vault_objects SET revision=revision+1,object=$1 WHERE account_id=$2 AND id=$3 AND revision=$4 RETURNING object_bytes", b, account, v.Object.ID, n).Scan(&size)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return problem{409, "revision_conflict"}
+		}
+	}
+	if e != nil {
+		return e
+	}
+	// Growth is measured on the stored form: new total = total - old size + new size.
+	// Writes that shrink an object are always allowed. The caller rolls back on error.
+	if size > previous && total-previous+size > maxVaultBytes {
+		return problem{409, "account_storage_limit"}
+	}
+	return nil
 }
 func (s *Server) authRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/member/auth/params", s.params)
@@ -295,7 +326,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
-		if a.Account != p.Account || r.Header.Get("X-CSRF-Token") != a.CSRF {
+		if a.Account != p.Account || !csrfMatches(r, a.CSRF) {
 			fail(w, problem{403, "forbidden"})
 			return
 		}
@@ -419,11 +450,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, bad("invalid_payload"))
 		return
 	}
-	var p struct {
-		Request string `json:"request_id"`
-		Account string `json:"account_id"`
-		Method  string `json:"method"`
-	}
+	var p loginPayload
 	if e = protocol.StrictJSON(b, &p); e != nil || (p.Method != "login-password" && p.Method != "login-recovery") {
 		fail(w, bad("invalid_login"))
 		return
@@ -448,6 +475,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(e, pgx.ErrNoRows):
 		// Unknown accounts fail exactly like a wrong signature on a real one.
 		s.decoyVerify(sig, x.Transcript)
+		s.burnChallenge(r, x)
 		fail(w, problem{401, "invalid_credentials"})
 		return
 	case e != nil:
@@ -461,6 +489,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		a.Scope = "recovery"
 	}
 	if x.Account != p.Account || x.Epoch != a.Epoch || !checkSig(key, sig, x.Transcript) {
+		s.burnChallenge(r, x)
 		fail(w, problem{401, "invalid_credentials"})
 		return
 	}
@@ -487,6 +516,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: protocol.B64(token), Path: "/api/member", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLifetime / time.Second)})
 	write(w, 200, sessionView(a))
 }
+
+// burnChallenge makes a failed login spend its challenge, so one challenge allows one guess.
+// It is identical for real and unknown accounts. Errors are ignored: the response is a 401 either way.
+func (s *Server) burnChallenge(r *http.Request, x *verified) {
+	_, _ = s.member.Exec(r.Context(), "DELETE FROM member.challenges WHERE id=$1", x.Proof.Challenge)
+}
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	a, e := s.session(r)
 	if e != nil {
@@ -506,7 +541,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if r.Header.Get("X-CSRF-Token") != a.CSRF {
+	if !csrfMatches(r, a.CSRF) {
 		fail(w, problem{403, "csrf_required"})
 		return
 	}
@@ -596,11 +631,12 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if old != nil {
-		write(w, 200, old)
+		// The cache holds no ciphertext; the identical request payload supplies the object.
+		write(w, 200, p.Object)
 		return
 	}
 	if e = saveObject(r, tx, x.Session.Account, vaultWrite{p.Expected, p.Object}); e == nil {
-		e = cache(r, tx, x, p.Request, p.Object)
+		e = cache(r, tx, x, p.Request, map[string]string{"id": p.Object.ID, "revision": p.Object.Revision})
 	}
 	if e == nil {
 		e = tx.Commit(r.Context())

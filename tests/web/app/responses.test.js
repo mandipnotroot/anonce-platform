@@ -133,9 +133,20 @@ test("results and exports reject A plaintext after delayed response decryption",
       resume = deferred();
     const context = await service({
       request: async () => ({
-        items: [{ id: "receipt", receipt: {}, enc: "YQ", ciphertext: "YQ" }],
+        items: [
+          {
+            id: "receipt",
+            receipt: {},
+            enc: "YQ",
+            ciphertext: "YQ",
+            prepared_message: b64(64),
+            signature: b64(384),
+          },
+        ],
       }),
       C: {
+        verifyAuthorization: async () => {},
+        responseHash: async () => new Uint8Array(32),
         openDescriptorContent: async () => ({ questions: [] }),
         decryptResponse: async () => {
           entered.resolve();
@@ -144,7 +155,7 @@ test("results and exports reject A plaintext after delayed response decryption",
       },
     });
     vm.runInContext(
-      `publicDescriptor=async()=>({});
+      `publicDescriptor=async()=>({descriptor:{deployment_id:'YQ',review_id:'YQ',issuer_key_id:'YQ'},descriptorBytes:new Uint8Array()});
       reviewKeys=async()=>({contentKey:new Uint8Array(32),privateKey:new Uint8Array(32)});
       verifyEnvelopeReceipt=async()=>({receipt_id:'receipt',accepted_at:'1735689600'});`,
       context,
@@ -166,6 +177,8 @@ async function responseService({
   acceptedAt = "1735732800",
   verified = [],
   sent = [],
+  items: servedItems,
+  authorizationFailure = false,
 } = {}) {
   const context = await service({
     C: {
@@ -179,7 +192,11 @@ async function responseService({
         return { questions: [{ id: "q", type: "text", choices: [] }] };
       },
       hashBytes: async () => new Uint8Array(32),
-      responseHash: async () => new Uint8Array(32),
+      responseHash: async ({ ciphertext }) =>
+        new Uint8Array(32).fill(ciphertext[0]),
+      verifyAuthorization: async () => {
+        if (authorizationFailure) throw Error("authorization");
+      },
       getReceiptTrust: () => ({}),
       verifyReceipt: async ({ receipt }) => {
         verified.push(structuredClone(receipt));
@@ -213,13 +230,17 @@ async function responseService({
         return { descriptor: "e30", descriptor_signature: "" };
       if (path === "/api/member/vault") return { objects: [{}] };
       if (networkFailure) throw Error("network");
-      const items = [1, 2, 3].map((n) => ({
-        id: String(n),
-        accepted_at: "untrusted",
-        receipt: { receipt_id: String(n), accepted_at: acceptedAt },
-        enc: "YQ",
-        ciphertext: Buffer.from([n]).toString("base64url"),
-      }));
+      const items =
+        servedItems ??
+        [1, 2, 3].map((n) => ({
+          id: String(n),
+          accepted_at: "untrusted",
+          receipt: { receipt_id: String(n), accepted_at: acceptedAt },
+          enc: "YQ",
+          ciphertext: Buffer.from([n]).toString("base64url"),
+          prepared_message: Buffer.alloc(64, n).toString("base64url"),
+          signature: b64(384),
+        }));
       sent.push(...items);
       return { items, next: null };
     },
@@ -330,4 +351,82 @@ test("day rounding is exact across the full uint64 range and day-aligned values 
     assert.equal(items[0].acceptedAt, day, seconds);
     assert.equal(BigInt(day) % 86400n, 0n);
   }
+});
+
+const served = (n, extra = {}) => ({
+  id: String(n),
+  receipt: {
+    receipt_id: String(n),
+    accepted_at: "1735689600",
+    descriptor_hash: b64(32),
+  },
+  enc: "YQ",
+  ciphertext: Buffer.from([n]).toString("base64url"),
+  prepared_message: Buffer.alloc(64, n).toString("base64url"),
+  signature: b64(384),
+  ...extra,
+});
+
+test("duplicate serials and duplicate response hashes are flagged and counted once", async () => {
+  const items = [
+    served(1),
+    // Same authorization serial, different ciphertext.
+    served(2, { prepared_message: Buffer.alloc(64, 1).toString("base64url") }),
+    // Same ciphertext (response hash), different authorization.
+    served(1, { id: "3", receipt: { ...served(1).receipt, receipt_id: "3" } }),
+    served(4),
+  ];
+  const context = await responseService({ items });
+  const result = await context.service.listResponses({ reviewId: "Yw" });
+  assert.equal(
+    Array.from(result.items, (i) => i.status).join(),
+    "valid,duplicate,duplicate,valid",
+  );
+  assert.equal(result.items[1].error, "RESPONSE_DUPLICATE");
+  assert.equal(result.items[1].answers.length, 0);
+});
+
+test("duplicates are detected across pages and exports use their own counter", async () => {
+  const context = await responseService({ items: [served(1)] });
+  const first = await context.service.listResponses({ reviewId: "Yw" });
+  const second = await context.service.listResponses({
+    reviewId: "Yw",
+    after: "next",
+  });
+  assert.equal(first.items[0].status, "valid");
+  assert.equal(second.items[0].status, "duplicate");
+  const again = await context.service.listResponses({ reviewId: "Yw" });
+  assert.equal(again.items[0].status, "valid");
+  const exported = JSON.parse(
+    await (
+      await context.service.exportResponses({ reviewId: "Yw", format: "json" })
+    ).blob.text(),
+  );
+  assert.equal(exported[0].status, "valid");
+});
+
+test("responses without a valid issuer authorization are unreadable", async () => {
+  for (const options of [
+    { authorizationFailure: true, items: [served(1)] },
+    {
+      items: [served(1, { prepared_message: undefined, signature: undefined })],
+    },
+  ]) {
+    const context = await responseService(options);
+    const { items } = await context.service.listResponses({ reviewId: "Yw" });
+    assert.equal(items[0].status, "invalid");
+    assert.equal(items[0].error, "RESPONSE_UNREADABLE");
+  }
+});
+
+test("receipts for another descriptor are labelled as superseded", async () => {
+  const other = Buffer.alloc(32, 7).toString("base64url");
+  const context = await responseService({
+    items: [
+      served(1, { receipt: { ...served(1).receipt, descriptor_hash: other } }),
+    ],
+  });
+  const { items } = await context.service.listResponses({ reviewId: "Yw" });
+  assert.equal(items[0].status, "superseded");
+  assert.equal(items[0].error, "RESPONSE_SUPERSEDED");
 });

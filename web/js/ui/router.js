@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as api from "../app/index.js";
+import { initialize } from "../app/session.js";
 import { emptyCard } from "./components/cards.js";
 import { frame, head } from "./components/frame.js";
 import { linkButton } from "./components/icons.js";
@@ -7,6 +8,7 @@ import { say } from "./format.js";
 import {
   hasUnsupportedResponseRoute,
   isCurrentLoadState,
+  isRouteId,
   path,
   routeHash,
 } from "./navigation.js";
@@ -26,6 +28,7 @@ import {
 } from "./views/overview.js";
 import { renderReview } from "./views/review-detail.js";
 import { renderRespond } from "./views/respond.js";
+import { renderTrustChanged } from "./views/trust.js";
 
 function renderUnsupportedResponse() {
   frame(
@@ -38,6 +41,31 @@ function renderUnsupportedResponse() {
     "Respond",
     "form",
   );
+}
+function renderUnsupportedReview() {
+  frame(
+    `${head("Review", "")}${emptyCard(
+      "Unsupported review link",
+      "This review address is not valid. Open the review from your overview instead.",
+      linkButton("back", "Back to overview", ""),
+      "warning",
+    )}`,
+    "Review",
+    "form",
+  );
+}
+// The server identity pinned in this browser must still match. Other
+// configuration errors are left to the normal session and request handling.
+async function trustAnchorsHold() {
+  try {
+    await initialize();
+  } catch (e) {
+    if (e?.code === "TRUST_ANCHOR_CHANGED") {
+      renderTrustChanged();
+      return false;
+    }
+  }
+  return true;
 }
 function renderRecoveryScope() {
   frame(
@@ -123,9 +151,20 @@ export async function load() {
     return;
   }
   rememberNextRoute(route);
+  if (!(await trustAnchorsHold())) return;
+  if (!isCurrent()) return;
   if (!(await refreshSession(isCurrent))) return;
   updateReturnRoute(route);
   if (!state.session) return renderSignedOut(route);
+  if (
+    route[0] === "review" &&
+    route[1] &&
+    route[1] !== "new" &&
+    !isRouteId(route[1])
+  ) {
+    renderUnsupportedReview();
+    return;
+  }
   if (!route[0]) showOverviewLoading();
   if (!isRouteAllowedForScope(state.session, route[0])) {
     renderRecoveryScope();

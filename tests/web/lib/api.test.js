@@ -178,3 +178,26 @@ test("HTTP rejection status survives valid and malformed error bodies", async ()
     (error) => error.code === "INVALID_RESPONSE" && error.status === undefined,
   );
 });
+
+test("dot segments and encoded separators are rejected before fetching", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  for (const path of [
+    "/api/x/../y",
+    "/api/x/./y",
+    "/api/x/%2e%2e/y",
+    "/api/x/%2E%2e/y",
+    "/api/x/.%2E/y",
+    "/api/x/%2e",
+    "/api/x/%2e?q=1",
+    "/api/x%2Fy",
+    "/api/x%5cy",
+  ])
+    await assert.rejects(request(path), { code: "INVALID_REQUEST" }, path);
+  assert.equal(calls, 0);
+  await request("/api/member/reviews/abc.def?after=a.b");
+  assert.equal(calls, 1);
+});

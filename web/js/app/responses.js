@@ -61,7 +61,32 @@ export async function prepareResponse({ reviewId, answers }) {
 const DAY_SECONDS = 86400n;
 const dayStart = (seconds) =>
   String((BigInt(seconds) / DAY_SECONDS) * DAY_SECONDS);
-export async function listResponses({ reviewId, after }) {
+// Serials and response hashes already counted, per review, for sequential paging.
+// A first page starts over; exports pass their own set.
+const pagingSeen = new Map();
+const unreadable = (item, acceptedAt, error, status = "invalid") => ({
+  id: item.id,
+  acceptedAt,
+  status,
+  error,
+  answers: [],
+});
+// Checks that the submission carries a valid issuer signature for this review and
+// descriptor, and returns the authorization serial (the last 32 bytes of the
+// prepared message, covered by the signature).
+async function authorizationSerial(p, item) {
+  if (!item.prepared_message || !item.signature)
+    throw new APIError("INVALID_RESPONSE", "Missing authorization.");
+  const preparedMessage = bytes(item.prepared_message);
+  await C.verifyAuthorization({
+    descriptor: p.descriptor,
+    descriptorBytes: p.descriptorBytes,
+    preparedMessage,
+    signature: bytes(item.signature),
+  });
+  return C.toBase64url(preparedMessage.slice(-32));
+}
+export async function listResponses({ reviewId, after, seen }) {
   const s = active();
   const expectedGeneration = store.generation;
   const p = await publicDescriptor(reviewId);
@@ -73,6 +98,14 @@ export async function listResponses({ reviewId, after }) {
     contentKey: keys.contentKey,
   });
   checkGeneration(expectedGeneration, s);
+  const tracker = seen ??
+    (after ? pagingSeen.get(reviewId) : undefined) ?? {
+      serials: new Set(),
+      hashes: new Set(),
+    };
+  if (!seen) pagingSeen.set(reviewId, tracker);
+  const descriptorHash = await C.hashBytes(p.descriptorBytes),
+    descriptorHashText = C.toBase64url(descriptorHash);
   const result = await request(
       `/api/member/reviews/${reviewId}/submissions${after ? "?after=" + encodeURIComponent(after) : ""}`,
     ),
@@ -80,16 +113,44 @@ export async function listResponses({ reviewId, after }) {
   for (const item of result.items) {
     let acceptedAt = null;
     try {
+      // A receipt for another descriptor was issued under a superseded
+      // publication; it cannot be verified or decrypted against this one.
+      if (
+        typeof item.receipt?.descriptor_hash === "string" &&
+        item.receipt.descriptor_hash !== descriptorHashText
+      ) {
+        items.push(unreadable(item, null, "RESPONSE_SUPERSEDED", "superseded"));
+        continue;
+      }
       const receipt = await verifyEnvelopeReceipt(p, item, item.receipt);
       if (item.id !== receipt.receipt_id)
         throw new Error("Receipt identifier mismatch");
       acceptedAt = dayStart(receipt.accepted_at);
+      const serial = await authorizationSerial(p, item);
+      const responseHash = C.toBase64url(
+        await C.responseHash({
+          deploymentId: bytes(p.descriptor.deployment_id),
+          reviewId: bytes(p.descriptor.review_id),
+          descriptorHash,
+          issuerKeyId: bytes(p.descriptor.issuer_key_id),
+          enc: bytes(item.enc),
+          ciphertext: bytes(item.ciphertext),
+        }),
+      );
+      if (tracker.serials.has(serial) || tracker.hashes.has(responseHash)) {
+        items.push(
+          unreadable(item, acceptedAt, "RESPONSE_DUPLICATE", "duplicate"),
+        );
+        continue;
+      }
       const decoded = await C.decryptResponse({
         ...p,
         recipientPrivateKey: privateKey,
         enc: bytes(item.enc),
         ciphertext: bytes(item.ciphertext),
       });
+      tracker.serials.add(serial);
+      tracker.hashes.add(responseHash);
       const answerMap = decoded.answers;
       items.push({
         id: item.id,
@@ -105,13 +166,7 @@ export async function listResponses({ reviewId, after }) {
         }),
       });
     } catch {
-      items.push({
-        id: item.id,
-        acceptedAt,
-        status: "invalid",
-        error: "RESPONSE_UNREADABLE",
-        answers: [],
-      });
+      items.push(unreadable(item, acceptedAt, "RESPONSE_UNREADABLE"));
     }
   }
   checkGeneration(expectedGeneration, s);
@@ -124,9 +179,10 @@ export async function exportResponses({ reviewId, format }) {
   const expectedGeneration = store.generation;
   const result = { items: [] };
   let after;
-  const seen = new Set();
+  const seen = new Set(),
+    counted = { serials: new Set(), hashes: new Set() };
   do {
-    const page = await listResponses({ reviewId, after });
+    const page = await listResponses({ reviewId, after, seen: counted });
     checkGeneration(expectedGeneration, s);
     result.items.push(...page.items);
     after = page.next;

@@ -17,6 +17,7 @@ import {
 } from "./encoding.js";
 import {
   DEFAULT_LIMITS,
+  RESPONSE_PADDING_CLASSES,
   deployment,
   getLimits,
   suite,
@@ -73,14 +74,6 @@ function validateAnswers(d, answers) {
     check(!q.required || !empty, "MISSING_ANSWER");
   }
 }
-// Ciphertext size buckets, including the 16-byte tag. The configured limit is
-// the last bucket and buckets above it are replaced by it.
-const RESPONSE_BUCKETS = [4096, 16384, 65536, 262144];
-function paddedSize(size, limit) {
-  return (
-    RESPONSE_BUCKETS.find((bucket) => bucket < limit && bucket >= size) ?? limit
-  );
-}
 export async function encryptResponse({
   descriptorBytes,
   descriptor,
@@ -107,9 +100,16 @@ export async function encryptResponse({
         size,
         limit,
       });
-    // Pad with trailing spaces (valid JSON whitespace) to a size bucket so the
-    // ciphertext length reveals only a coarse size class.
-    const target = paddedSize(size, limit);
+    // Pad with trailing spaces (valid JSON whitespace) to the smallest
+    // protocol-fixed class, independent of the configured limit, so the
+    // ciphertext length reveals only a coarse size class. max_response_bytes
+    // is itself a class, so a class above the limit means the response is too large.
+    const target = RESPONSE_PADDING_CLASSES.find((c) => c >= size);
+    if (target === undefined || target > limit)
+      throw Object.assign(new CryptoError("RESPONSE_TOO_LARGE"), {
+        size,
+        limit,
+      });
     const padded = new Uint8Array(target - 16).fill(0x20);
     padded.set(plaintext);
     const publicKey = await suite.kem.deserializePublicKey(

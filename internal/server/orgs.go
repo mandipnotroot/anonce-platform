@@ -4,10 +4,12 @@ package server
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mandipnotroot/anonce-platform/internal/protocol"
 	"math/big"
 	"net/http"
@@ -87,6 +89,17 @@ func (s *Server) cert(org, member string, pub []byte) (string, error) {
 
 // operation serializes retries for an account. Authorization must be checked before this helper.
 func operation(r *http.Request, tx pgx.Tx, x *verified, request string) (json.RawMessage, error) {
+	old, e := lookupOperation(r, tx, x, request)
+	if e != nil || old != nil {
+		return old, e
+	}
+	return nil, consumeChallenge(r, tx, x)
+}
+
+// lookupOperation re-authorizes under the account and organization locks and
+// returns a cached result for a hash-equal retry. It does not consume the
+// challenge; a nil result means the operation has not been performed.
+func lookupOperation(r *http.Request, tx pgx.Tx, x *verified, request string) (json.RawMessage, error) {
 	if _, e := protocol.Decode(request, 16); e != nil {
 		return nil, bad("invalid_request_id")
 	}
@@ -104,7 +117,7 @@ func operation(r *http.Request, tx pgx.Tx, x *verified, request string) (json.Ra
 	var result json.RawMessage
 	e := tx.QueryRow(r.Context(), "SELECT payload_hash,result FROM member.operations WHERE account_id=$1 AND request_id=$2", x.Session.Account, request).Scan(&hash, &result)
 	if e == pgx.ErrNoRows {
-		return nil, consumeChallenge(r, tx, x)
+		return nil, nil
 	}
 	if e != nil {
 		return nil, e
@@ -119,23 +132,13 @@ func cache(r *http.Request, tx pgx.Tx, x *verified, request string, result any) 
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(r.Context(), "INSERT INTO member.operations VALUES($1,$2,$3,$4)", x.Session.Account, request, operationHash(r, x), b)
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.operations(account_id,request_id,payload_hash,result) VALUES($1,$2,$3,$4)", x.Session.Account, request, operationHash(r, x), b)
 	return e
 }
 func operationHash(r *http.Request, x *verified) []byte {
 	return protocol.Hash(protocol.E("operation", []byte(r.Method), []byte(r.URL.Path), x.Payload))
 }
-func equal(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
+func equal(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
 func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) {
 	var p struct {
 		Request string `json:"request_id"`
@@ -163,6 +166,10 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	if old != nil {
 		write(w, 200, old)
+		return
+	}
+	if e = checkQuota(r, tx, "SELECT count(*) FROM member.memberships WHERE account_id=$1 AND role='owner' AND state='approved'", accountOrgLimit, "account_org_limit", x.Session.Account); e != nil {
+		fail(w, e)
 		return
 	}
 	org, id := protocol.ID(), protocol.ID()
@@ -266,15 +273,32 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	if old != nil {
-		write(w, 200, old)
+	token, e := s.inviteToken(x.Session.Account, p.Request, r.PathValue("org"), expiry)
+	if e != nil {
+		fail(w, e)
 		return
 	}
-	token := protocol.Random(32)
-	_, e = tx.Exec(r.Context(), "INSERT INTO member.invites(id_hash,org_id,expires_at,role) VALUES($1,$2,$3,$4)", protocol.Hash(token), r.PathValue("org"), time.Unix(expiry, 0), p.Role)
+	// The operation cache stores only the expiry; a replay re-derives the token.
 	result := map[string]string{"token": protocol.B64(token), "expires_at": p.Expires}
+	if old != nil {
+		var cached struct {
+			Expires string `json:"expires_at"`
+		}
+		if json.Unmarshal(old, &cached) != nil {
+			fail(w, problem{500, "internal_error"})
+			return
+		}
+		result["expires_at"] = cached.Expires
+		write(w, 200, result)
+		return
+	}
+	if e = checkQuota(r, tx, "SELECT count(*) FROM member.invites WHERE org_id=$1 AND expires_at>now()", orgInviteLimit, "org_invite_limit", r.PathValue("org")); e != nil {
+		fail(w, e)
+		return
+	}
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.invites(id_hash,org_id,expires_at,role) VALUES($1,$2,$3,$4)", protocol.Hash(token), r.PathValue("org"), time.Unix(expiry, 0), p.Role)
 	if e == nil {
-		e = cache(r, tx, x, p.Request, result)
+		e = cache(r, tx, x, p.Request, map[string]string{"expires_at": p.Expires})
 	}
 	if e == nil {
 		e = tx.Commit(r.Context())
@@ -321,8 +345,13 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, problem{410, "expired_invite"})
 		return
 	}
+	// Approximate: acceptInvite takes no organization lock.
+	if e = checkQuota(r, tx, "SELECT count(*) FROM member.memberships WHERE org_id=$1 AND state='pending'", orgPendingLimit, "org_pending_limit", org); e != nil {
+		fail(w, e)
+		return
+	}
 	id := protocol.ID()
-	_, e = tx.Exec(r.Context(), "INSERT INTO member.memberships VALUES($1,$2,$3,$4,'pending',NULL)", id, org, x.Session.Account, role)
+	_, e = tx.Exec(r.Context(), "INSERT INTO member.memberships(id,org_id,account_id,role,state,certificate) VALUES($1,$2,$3,$4,'pending',NULL)", id, org, x.Session.Account, role)
 	result := map[string]string{"id": id, "membership_id": id, "org_id": org, "status": "pending"}
 	if e == nil {
 		e = cache(r, tx, x, p.Request, result)
@@ -402,6 +431,10 @@ func (s *Server) changeMember(w http.ResponseWriter, r *http.Request, revoke boo
 			fail(w, problem{409, "not_pending"})
 			return
 		}
+		if e = checkQuota(r, tx, "SELECT count(*) FROM member.memberships WHERE org_id=$1 AND state='approved'", orgMemberLimit, "org_member_limit", org); e != nil {
+			fail(w, e)
+			return
+		}
 		cert, e = s.cert(org, r.PathValue("member"), pub)
 	}
 	if e == nil {
@@ -467,9 +500,15 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, old)
 		return
 	}
+	// The organization lock is held, so a concurrent revocation is serialized
+	// before or after this update; a revoked member must not obtain a certificate.
 	cert, e := s.cert(r.PathValue("org"), id, x.Session.Membership)
 	if e == nil {
-		_, e = tx.Exec(r.Context(), "UPDATE member.memberships SET certificate=$1 WHERE id=$2 AND state='approved'", cert, id)
+		var tag pgconn.CommandTag
+		tag, e = tx.Exec(r.Context(), "UPDATE member.memberships SET certificate=$1 WHERE id=$2 AND state='approved'", cert, id)
+		if e == nil && tag.RowsAffected() != 1 {
+			e = problem{403, "invalid_membership"}
+		}
 	}
 	result := map[string]string{"membership_id": id, "certificate": cert, "ca_certificate": protocol.B64(s.caDER), "expires_at": certificateExpiry(cert)}
 	if e == nil {
@@ -495,6 +534,11 @@ func certificateExpiry(cert string) string {
 	}
 	return format(c.NotAfter.Unix())
 }
+
+// transactionAuthorization locks the organization row. Invariant: every
+// mutation of member.memberships holds that lock (acceptInvite only inserts
+// pending rows and is exempt). Readers in the same transaction, notably
+// issuance, therefore need no row lock on memberships.
 func transactionAuthorization(r *http.Request, tx pgx.Tx, x *verified) error {
 	if x.Session == nil {
 		return nil
@@ -522,7 +566,7 @@ func transactionAuthorization(r *http.Request, tx pgx.Tx, x *verified) error {
 		return problem{404, "not_found"}
 	}
 	var role, state string
-	if e := tx.QueryRow(r.Context(), "SELECT role,state FROM member.memberships WHERE account_id=$1 AND org_id=$2 FOR SHARE", x.Session.Account, org).Scan(&role, &state); e != nil {
+	if e := tx.QueryRow(r.Context(), "SELECT role,state FROM member.memberships WHERE account_id=$1 AND org_id=$2", x.Session.Account, org).Scan(&role, &state); e != nil {
 		return problem{403, "forbidden"}
 	}
 	manage := strings.Contains(r.URL.Path, "/invites") || strings.Contains(r.URL.Path, "/members")

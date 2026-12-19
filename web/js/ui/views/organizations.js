@@ -114,17 +114,8 @@ async function createInviteLink(fd) {
     throw new Error("Could not create the invite link. Please try again.");
   const link = location.origin + location.pathname + "#/invite/" + r.token;
   showInviteLink(link);
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(link);
-    copied = true;
-  } catch {
-    // The link stays visible and selected for a manual copy.
-  }
   toast(
-    copied
-      ? "Invite link created and copied."
-      : "Invite link created. Copy it from the field.",
+    "Invite link created. Use Copy to copy it, then share it with one person.",
     "success",
   );
 }

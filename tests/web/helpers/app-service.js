@@ -99,6 +99,9 @@ export async function service(overrides = {}) {
     location: { origin: "https://example.test" },
     crypto: { getRandomValues: (value) => value.fill(++randomCounter) },
     APIError: MockAPIError,
+    setTimeout: overrides.setTimeout || (() => 0),
+    clearTimeout: overrides.clearTimeout || (() => {}),
+    localStorage: overrides.localStorage,
     jsonBytes: (value) => new TextEncoder().encode(JSON.stringify(value)),
     toWire: wire,
     C: {
@@ -113,6 +116,9 @@ export async function service(overrides = {}) {
         new Uint8Array(createHash("sha256").update(value).digest()),
       fromBase64url: (value) => new Uint8Array(Buffer.from(value, "base64url")),
       toBase64url: (value) => Buffer.from(value).toString("base64url"),
+      validateIssuerKey: async () => {},
+      encodeContext: (label, fields) =>
+        new Uint8Array(Buffer.concat([Buffer.from(label), ...fields])),
       ...overrides.C,
     },
     request:
@@ -124,12 +130,16 @@ export async function service(overrides = {}) {
     loadSealed: overrides.loadSealed,
     saveSealed: overrides.saveSealed || (async () => {}),
     setCSRF: overrides.setCSRF || (() => {}),
+    deleteByPrefix: overrides.deleteByPrefix || (async () => {}),
+    clearDeviceRecords: overrides.clearDeviceRecords || (async () => {}),
+    getDeviceRecord: overrides.getDeviceRecord || (async () => undefined),
+    putDeviceRecord: overrides.putDeviceRecord || (async () => {}),
     deleteDeviceRecord: overrides.deleteDeviceRecord || (async () => {}),
   });
   vm.runInContext(
     source +
       `;store.state={accountId:'YQ',masterKey:new Uint8Array(32)};
-    globalThis.service={initialize,getLimits,sealIssuancePending,finishPending,local,listResponses,exportResponses,submitResponse,lookupReceipt,reviewKeys,listReviews,contentRecipients,memberContentKey,completedHere,validateMemberKeys,register,sendPublication,logout,prepareResponse,getReview,seal};
+    globalThis.service={initialize,getLimits,sealIssuancePending,finishPending,local,listResponses,exportResponses,submitResponse,processDueSubmissions,stopQueue,lookupReceipt,checkDeviceCache,deviceCachePlaintext,cacheState:(...a)=>cacheState(...a),listPendingResponses,reviewKeys,listReviews,contentRecipients,memberContentKey,completedHere,validateMemberKeys,register,sendPublication,logout,prepareResponse,getReview,seal};
     globalThis.setState=value=>{store.state=value;};
     globalThis.setLogin=value=>{login=value;};
     globalThis.setCredentials=value=>{credentials=value;};

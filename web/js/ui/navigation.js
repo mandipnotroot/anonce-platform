@@ -13,8 +13,13 @@ export const load = () => loader();
 export const routeHash = () => location.hash.replace(/^#/, "");
 export const path = () =>
   routeHash().replace(/^\/?/, "").split(/[?]/, 1)[0].split("/").filter(Boolean);
+// Review identifiers are 16 bytes in canonical base64url (22 characters; the
+// last one carries only 2 bits). Checked before any identifier reaches a URL.
+export const isRouteId = (value) =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{21}[AQgw]$/.test(value);
 export const hasUnsupportedResponseRoute = (route, hash) =>
-  route[0] === "respond" && (hash.includes("?") || route.length !== 2);
+  route[0] === "respond" &&
+  (hash.includes("?") || route.length !== 2 || !isRouteId(route[1]));
 export function authHref(mode) {
   return state.returnRoute
     ? `#/${mode}?next=${encodeURIComponent(state.returnRoute)}`

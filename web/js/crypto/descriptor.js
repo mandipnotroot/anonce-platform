@@ -211,6 +211,16 @@ export async function openDescriptorContent({ descriptor, contentKey }) {
     return content;
   });
 }
+// Validates an RSA-3072/e=65537 issuer SPKI bound to its key ID. Used by the
+// respondent when verifying a descriptor and by the creator before signing one.
+export async function validateIssuerKey({ issuerKeyId, issuerPublicKey }) {
+  return guard(() =>
+    issuerKey({
+      issuer_key_id: issuerKeyId,
+      issuer_public_key: issuerPublicKey,
+    }),
+  ).then(() => true);
+}
 async function issuerKey(d) {
   const spki = decode(d.issuer_public_key);
   check(

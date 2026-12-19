@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import {
   b64,
   deferred,
@@ -9,6 +10,48 @@ import {
   switchAccount,
 } from "../helpers/app-service.js";
 
+test("consecutive transient sends grow the retry window until terminal completion", async () => {
+  const timers = [];
+  let posts = 0,
+    closed = false;
+  const context = await service({
+    loadSealed: async () => ({
+      ...pendingFixture(),
+      submission: {},
+    }),
+    request: async () => {
+      posts++;
+      throw Object.assign(Error("unavailable"), {
+        code: closed ? "CLOSED" : "NETWORK_ERROR",
+      });
+    },
+    C: { verifyDescriptor: async () => ({}) },
+  });
+  let now = 1000000;
+  context.Date = { now: () => now };
+  context.crypto.getRandomValues = (word) => word.fill(240000);
+  context.setTimeout = (fn, ms) => timers.push({ fn, ms }) && timers.length;
+  context.clearTimeout = () => {};
+  const pendingId = b64(16);
+  for (const window of [30000, 60000, 120000]) {
+    await context.service.submitResponse({ pendingId });
+    assert.equal(timers.at(-1).ms, 240000 % (window + 1));
+    await context.service.submitResponse({ pendingId });
+    assert.equal(posts, timers.length, "manual calls must respect backoff");
+    now += timers.at(-1).ms;
+  }
+  assert.equal(
+    vm.runInContext("attempts.get(" + JSON.stringify(pendingId) + ")", context),
+    3,
+  );
+  closed = true;
+  assert.equal(
+    (await context.service.submitResponse({ pendingId })).status,
+    "closed",
+  );
+  assert.equal(vm.runInContext("attempts.size", context), 0);
+});
+
 for (const method of ["submitResponse", "lookupReceipt"]) {
   for (const fails of [false, true]) {
     test(`${method} rejects stale anonymous ${fails ? "error" : "receipt"} without saving to B`, async () => {
@@ -16,7 +59,10 @@ for (const method of ["submitResponse", "lookupReceipt"]) {
         resume = deferred();
       let writes = 0;
       const context = await service({
-        loadSealed: async () => ({ ...pendingFixture(), submission: {} }),
+        loadSealed: async () => ({
+          ...pendingFixture(),
+          submission: {},
+        }),
         saveSealed: async () => writes++,
         request: async (path, options) => {
           if (!path.startsWith("/api/anon/")) return {};
@@ -176,7 +222,12 @@ test("reviewer rejects receipt and identifier mismatches before decrypting", asy
                     accepted_at: "1735689600",
                     enc: "YQ",
                     ciphertext: "Yg",
-                    receipt: portableReceipt,
+                    receipt: {
+                      ...portableReceipt,
+                      // Matches the mocked descriptor hash, so only the
+                      // signature or identifier can be at fault.
+                      descriptor_hash: Buffer.alloc(32).toString("base64url"),
+                    },
                   },
                 ],
               },
@@ -191,4 +242,165 @@ test("reviewer rejects receipt and identifier mismatches before decrypting", asy
     assert.equal(result.items[0].status, "invalid");
     assert.equal(result.items[0].answers.length, 0);
   }
+});
+
+test("concurrent and manual retries share a send and respect failure backoff", async () => {
+  const timers = [];
+  let posts = 0;
+  const gate = deferred();
+  let saved = { ...pendingFixture(), submission: {} };
+  const context = await service({
+    loadSealed: async () => structuredClone(saved),
+    saveSealed: async ({ value }) => {
+      saved = structuredClone(value);
+    },
+    request: async (path) => {
+      assert.equal(path, "/api/anon/submissions");
+      posts++;
+      await gate.promise;
+      throw Object.assign(Error("offline"), { code: "NETWORK_ERROR" });
+    },
+    C: { verifyDescriptor: async () => ({}) },
+  });
+  let now = 1000000;
+  context.Date = { now: () => now };
+  context.setTimeout = (fn, ms) => timers.push({ fn, ms }) && timers.length;
+  context.clearTimeout = () => {};
+  const pendingId = b64(16);
+  const a = context.service.submitResponse({ pendingId });
+  const b = context.service.submitResponse({ pendingId });
+  gate.resolve();
+  await Promise.all([a, b]);
+  assert.equal(posts, 1);
+  assert.equal(timers.length, 1);
+  await context.service.submitResponse({ pendingId });
+  assert.equal(posts, 1, "manual retry cannot bypass backoff");
+  assert.equal(saved.retryAttempts, 1);
+  assert.equal(saved.retryAfter, now + timers[0].ms);
+  // Local retry metadata survives a queue restart and remains binding.
+  context.service.stopQueue();
+  await context.service.submitResponse({ pendingId });
+  assert.equal(posts, 1);
+  now = saved.retryAfter;
+  await context.service.submitResponse({ pendingId });
+  assert.equal(posts, 2);
+  assert.equal(saved.retryAttempts, 2);
+});
+
+test("submission sends immediately after authorization and reports closure", async () => {
+  const events = [];
+  const p = pendingFixture();
+  const context = await service({
+    loadSealed: async () => p,
+    request: async (path, options) => {
+      events.push(path);
+      assert.equal(path, "/api/anon/submissions");
+      assert.equal(options.anonymous, true);
+      throw Object.assign(Error("closed"), { code: "CLOSED" });
+    },
+  });
+  vm.runInContext(
+    `finishPending = async p => { p.submission = {}; return p; }`,
+    context,
+  );
+  const result = await context.service.submitResponse({
+    pendingId: p.pendingId,
+  });
+  assert.equal(result.status, "closed");
+  assert.equal(events.length, 1);
+});
+
+test("resume sends pending submissions and respects persisted retry deadlines", async () => {
+  const p = {
+    ...pendingFixture(),
+    submission: {},
+  };
+  let sends = 0;
+  const timers = [];
+  const context = await service({
+    loadSealed: async () => p,
+    request: async () => {
+      sends++;
+      throw Object.assign(Error("offline"), { code: "NETWORK_ERROR" });
+    },
+    C: { verifyDescriptor: async () => ({}) },
+  });
+  context.restored = p;
+  vm.runInContext(`collectPending = async () => [restored]`, context);
+  context.setTimeout = (fn, ms) => timers.push({ fn, ms }) && timers.length;
+  context.clearTimeout = () => {};
+  await context.service.processDueSubmissions();
+  assert.equal(sends, 1);
+  assert.ok(p.retryAfter > Date.now());
+  context.service.stopQueue();
+  await context.service.processDueSubmissions();
+  assert.equal(
+    sends,
+    1,
+    "restore must not skip an actual failure's retry deadline",
+  );
+  assert.equal(timers.length, 2);
+});
+
+test("lookup reads receipt status without sending a submission", async () => {
+  const p = {
+    ...pendingFixture(),
+    submission: {},
+  };
+  const paths = [];
+  const context = await service({
+    loadSealed: async () => p,
+    request: async (path) => {
+      paths.push(path);
+      throw Object.assign(Error("not found"), { code: "NOT_FOUND" });
+    },
+  });
+  const result = await context.service.lookupReceipt({
+    pendingId: p.pendingId,
+  });
+  assert.equal(result.status, "pending");
+  assert.equal(paths.join(), "/api/anon/receipts/lookup");
+});
+
+test("restored issuance completes authorization and sends immediately", async () => {
+  const events = [],
+    receipt = { receipt_id: "accepted" };
+  const p = { ...pendingFixture(), issuancePayload: {} };
+  const context = await service({
+    loadSealed: async () => p,
+    request: async (path, options) => {
+      events.push("anonymous");
+      assert.equal(path, "/api/anon/submissions");
+      assert.equal(options.anonymous, true);
+      return receipt;
+    },
+    setTimeout: () =>
+      assert.fail("successful submission must complete immediately"),
+  });
+  context.restored = p;
+  context.events = events;
+  vm.runInContext(
+    `collectPending = async () => [restored];
+    finishPending = async p => { events.push("authorized"); p.submission = {}; return p; };
+    checkedReceipt = async (p, receipt) => ({status: "accepted", receipt});`,
+    context,
+  );
+  await context.service.processDueSubmissions();
+  assert.equal(events.join(), "authorized,anonymous");
+});
+
+test("pending lists report pending and closed submissions", async () => {
+  const context = await service();
+  context.records = [
+    { ...pendingFixture(), submission: {} },
+    { ...pendingFixture(), terminal: "closed" },
+    { ...pendingFixture(), retryAfter: Date.now() + 600000, retryAttempts: 2 },
+    { ...pendingFixture(), receipt: {} },
+  ];
+  vm.runInContext("collectPending = async () => records", context);
+  const result = await context.service.listPendingResponses();
+  assert.equal(
+    Array.from(result.items, (p) => p.status).join(),
+    "pending,closed,pending",
+  );
 });

@@ -189,15 +189,19 @@ test("response routes reject query parameters and extra path segments before aut
       globals: { state: {}, location: { hash: "" } },
     },
   );
-  assert.equal(unsupported(["respond", "review"], "/respond/review"), false);
+  const id = "AAAAAAAAAAAAAAAAAAAAAA";
+  assert.equal(unsupported(["respond", id], `/respond/${id}`), false);
   assert.equal(
-    unsupported(["respond", "review"], "/respond/review?extra=value"),
+    unsupported(["respond", id], `/respond/${id}?extra=value`),
     true,
   );
   assert.equal(
-    unsupported(["respond", "review", "extra"], "/respond/review/extra"),
+    unsupported(["respond", id, "extra"], `/respond/${id}/extra`),
     true,
   );
+  // Not canonical 16-byte base64url: too short, wrong alphabet, stray bits.
+  for (const bad of ["review", "AAAAAAAAAAAAAAAAAAAAAB", "../x", `${id}A`])
+    assert.equal(unsupported(["respond", bad], `/respond/${bad}`), true, bad);
   const guard = routerSource.slice(
     routerSource.indexOf("export async function load()"),
     routerSource.indexOf("rememberNextRoute(route);"),

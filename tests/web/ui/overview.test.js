@@ -124,16 +124,19 @@ test("membership guidance remains available", () => {
   );
 });
 
-function pendingHarness() {
+function pendingHarness(
+  pendingResponses = [{ pendingId: "p1" }, { pendingId: "p2" }],
+) {
   const rendered = [];
   const notices = [];
+  let focused = "";
   const status = { textContent: "" };
   const row = { querySelector: () => status };
   const button = fakeButton("Check status");
   button.closest = () => row;
   const state = {
     loadGeneration: 5,
-    pendingResponses: [{ pendingId: "p1" }, { pendingId: "p2" }],
+    pendingResponses,
     reviews: [],
     reviewNext: null,
     currentOrg: { role: "reviewer", status: "approved" },
@@ -165,7 +168,22 @@ function pendingHarness() {
       statusBadge: () => "",
       emptyCard: () => "",
       root: { querySelectorAll: () => [] },
-      document: { querySelector: () => null },
+      document: {
+        querySelector: (selector) =>
+          selector === "[data-pending]" && state.pendingResponses.length
+            ? {
+                focus() {
+                  focused = "pending";
+                },
+              }
+            : selector === "#reviews-heading"
+              ? {
+                  focus() {
+                    focused = "reviews";
+                  },
+                }
+              : null,
+      },
       toast: (message, type = "error") => notices.push({ message, type }),
       esc: String,
       protectRecoveryPhrase: () => true,
@@ -177,6 +195,9 @@ function pendingHarness() {
     rendered,
     notices,
     state,
+    get focused() {
+      return focused;
+    },
     navigate: (value) => (hash = value),
     next: () => (outcome = deferred()),
     get outcome() {
@@ -195,6 +216,23 @@ test("a pending response that finishes on the overview renders it once", async (
   assert.deepEqual(plain(h.state.pendingResponses), [{ pendingId: "p2" }]);
   assert.deepEqual(h.notices, [
     { message: "Response accepted.", type: "success" },
+  ]);
+});
+
+test("a finalized response limit removes the last pending row and restores focus", async () => {
+  const h = await pendingHarness([{ pendingId: "p1" }]);
+  const request = h.overview.resumePending("p1", h.button);
+  h.outcome.resolve({ status: "limit_reached", pendingId: "p1" });
+  await request;
+  assert.deepEqual(plain(h.state.pendingResponses), []);
+  assert.equal(h.rendered.length, 1);
+  assert.doesNotMatch(h.rendered[0], /Responses to finish/);
+  assert.equal(h.focused, "reviews");
+  assert.deepEqual(h.notices, [
+    {
+      message: "You’ve reached the response limit for this review.",
+      type: "error",
+    },
   ]);
 });
 
